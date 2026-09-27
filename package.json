@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc -b && vite build",
+    "build": "npm --prefix backend run build && tsc -b && vite build",
+    "postinstall": "npm --prefix backend install",
     "lint": "eslint .",
     "format": "prettier --write .",
     "preview": "vite preview",
