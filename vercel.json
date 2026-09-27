@@ -8,7 +8,9 @@
     "backend": {
       "root": "backend",
       "framework": "express",
-      "entrypoint": "src/app.ts"
+      "entrypoint": "src/app.ts",
+      "installCommand": "npm install",
+      "buildCommand": "npx prisma generate && tsc"
     }
   },
   "rewrites": [
