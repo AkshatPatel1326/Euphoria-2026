@@ -4,7 +4,9 @@
 
 import { getToken, clearToken, clearUser } from "./auth-store";
 
-const API_BASE_URL = (import.meta.env.VITE_API_URL || "").replace(/\/+$/, "");
+// Normalize base URL: strip any trailing slashes and trailing '/api' to prevent duplicate /api/api
+const rawBaseUrl = (import.meta.env.VITE_API_URL || "").trim().replace(/\/+$/, "");
+const API_BASE_URL = rawBaseUrl.replace(/\/api$/, "");
 
 /**
  * Base fetch wrapper that:
@@ -28,7 +30,14 @@ async function apiFetch<T = unknown>(
     headers["Authorization"] = `Bearer ${token}`;
   }
 
-  const endpoint = `${API_BASE_URL}/api${path}`;
+  // Ensure path is normalized and does not duplicate '/api' if already prefixed
+  const cleanPath = path.startsWith("/api")
+    ? path.slice(4)
+    : path.startsWith("/")
+    ? path
+    : `/${path}`;
+
+  const endpoint = `${API_BASE_URL}/api${cleanPath}`;
 
   const res = await fetch(endpoint, {
     ...options,
