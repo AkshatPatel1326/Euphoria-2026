@@ -81,6 +81,10 @@ createRoot(document.getElementById("root")!).render(
                 element={<AuthPage redirectAfterAuth="/dashboard" />}
               />
               <Route
+                path="/admin/login"
+                element={<AuthPage redirectAfterAuth="/admin" />}
+              />
+              <Route
                 path="/dashboard"
                 element={
                   <RequireAuth>
