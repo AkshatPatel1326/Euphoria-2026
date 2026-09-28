@@ -49,7 +49,6 @@ import {
   ExternalLink,
   Clock,
   MapPin,
-  Sparkles,
   UserCheck,
   GraduationCap,
   Plus,

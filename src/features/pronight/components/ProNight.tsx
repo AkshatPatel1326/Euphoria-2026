@@ -6,7 +6,6 @@ import {
   Clock,
   MapPin,
   Ticket,
-  Sparkles,
   Radio,
   Music2,
   Mic2,
@@ -291,7 +290,7 @@ export function ProNight() {
               <div className="p-5 sm:p-7 flex-1 flex flex-col justify-between">
                 <div className="space-y-2.5 sm:space-y-3">
                   <div className="flex items-center gap-2">
-                    <Sparkles className="size-3.5 text-euphoria-gold animate-pulse shrink-0" />
+                    <span className="size-2 rounded-full bg-euphoria-gold animate-pulse shrink-0" />
                     <span className="text-[11px] font-extrabold tracking-[0.2em] sm:tracking-[0.25em] uppercase text-euphoria-gold">
                       CONFIRMED HEADLINER
                     </span>
@@ -579,7 +578,7 @@ export function ProNight() {
 
                 {/* Festival Pass Benefit Callout */}
                 <div className="mt-3.5 px-3 py-2 rounded-xl bg-euphoria-gold/[0.08] border border-euphoria-gold/25 flex items-center gap-2">
-                  <Sparkles className="size-3.5 text-euphoria-gold shrink-0" />
+                  <Ticket className="size-3.5 text-euphoria-gold shrink-0" />
                   <p className="text-[11px] sm:text-xs text-white/85 leading-snug">
                     Festival Pass holders can use their Festival Pass Registration ID to get the Standup Comedy ticket for{" "}
                     <span className="font-bold text-euphoria-gold">₹49</span>.

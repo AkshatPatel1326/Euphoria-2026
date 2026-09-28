@@ -20,11 +20,11 @@ export const createRegistrationHandler = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    const userId = req.user?.id || null;
     const input: CreateRegistrationInput = req.body;
 
+    // Public participant registration is strictly guest-based; never inherit ambient authenticated userId
     const result = await RegistrationService.createRegistration(
-      userId,
+      null,
       input
     );
 

@@ -1,7 +1,7 @@
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/use-auth";
-import { ShieldAlert, RefreshCw, ExternalLink, LogOut, Sparkles } from "lucide-react";
+import { Shield, RefreshCw, ExternalLink, LogOut } from "lucide-react";
 import { useNavigate } from "react-router";
 
 interface AdminHeaderProps {
@@ -25,7 +25,7 @@ export function AdminHeader({ onRefresh, isRefreshing = false }: AdminHeaderProp
       <div className="mx-auto flex max-w-7xl flex-col gap-3.5 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
           <div className="flex size-10 items-center justify-center rounded-xl bg-gradient-to-br from-euphoria-purple to-euphoria-plum text-white border border-euphoria-purple/40 shadow-sm shadow-euphoria-purple/20">
-            <Sparkles className="size-5" />
+            <Shield className="size-5" />
           </div>
           <div>
             <div className="flex items-center gap-2.5">

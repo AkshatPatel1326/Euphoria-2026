@@ -1031,7 +1031,7 @@ export function EventDetailModal({
                       activeEvent.name.toLowerCase().includes("standup comedy") ||
                       activeEvent.name.toLowerCase().includes("pankaj")) && (
                       <p className="text-[11px] sm:text-xs text-euphoria-gold bg-euphoria-gold/[0.1] border border-euphoria-gold/25 rounded-lg px-3 py-1.5 mt-2">
-                        ✨ Festival Pass holders can use their Festival Pass Registration ID to get the Standup Comedy ticket for ₹49.
+                        Festival Pass holders can use their Festival Pass Registration ID to get the Standup Comedy ticket for ₹49.
                       </p>
                     )}
                     {isCapacityReached ? (

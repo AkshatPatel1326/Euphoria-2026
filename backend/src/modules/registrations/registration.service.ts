@@ -208,17 +208,14 @@ export class RegistrationService {
         );
       }
 
-      // 5. Prevent duplicate active registrations by email (or userId) for this event
+      // 5. Prevent duplicate active registrations by email for this event
       const existingRegistration = await tx.registration.findFirst({
         where: {
           eventId: eventLock.id,
           status: {
             in: [RegistrationStatus.CONFIRMED, RegistrationStatus.PENDING],
           },
-          OR: [
-            { email: { equals: email, mode: "insensitive" } },
-            ...(userId ? [{ userId }] : []),
-          ],
+          email: { equals: email, mode: "insensitive" },
         },
       });
 
@@ -363,7 +360,7 @@ export class RegistrationService {
           data: {
             name: teamName,
             eventId: eventLock.id,
-            leaderId: userId || null,
+            leaderId: null,
             leaderName: fullName,
             leaderEmail: email,
             leaderPhone: phone,
@@ -473,11 +470,11 @@ export class RegistrationService {
         ? RegistrationStatus.CONFIRMED
         : RegistrationStatus.PENDING;
 
-      // 10. Create Registration record (supports optional userId and records email verification)
+      // 10. Create Registration record (guest registration does not inherit ambient authenticated userId)
       const registration = await tx.registration.create({
         data: {
           registrationNumber,
-          userId: userId || null,
+          userId: null,
           eventId: eventLock.id,
           teamId,
           participantCategory,

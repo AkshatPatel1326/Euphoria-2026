@@ -17,7 +17,6 @@ import {
   Calendar,
   ArrowRight,
   ExternalLink,
-  Sparkles,
   Loader2,
   Clock,
 } from "lucide-react";

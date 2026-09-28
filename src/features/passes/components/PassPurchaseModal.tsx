@@ -13,7 +13,6 @@ import {
   Phone,
   Building2,
   GraduationCap,
-  Sparkles,
   BookOpen,
   Calendar,
   ChevronDown,

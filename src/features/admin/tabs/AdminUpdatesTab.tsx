@@ -40,7 +40,6 @@ import {
   Trash2,
   Loader2,
   Calendar,
-  Sparkles,
   ExternalLink,
   CheckCircle2,
   AlertCircle,

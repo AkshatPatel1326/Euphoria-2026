@@ -17,7 +17,7 @@ const router = Router();
  * @desc    Create a new registration (guest with verificationToken OR authenticated user)
  * @access  Public / Guest or Authenticated
  */
-router.post("/", optionalAuth, createRegistrationHandler);
+router.post("/", createRegistrationHandler);
 
 /**
  * @route   GET /api/registrations/guest-lookup

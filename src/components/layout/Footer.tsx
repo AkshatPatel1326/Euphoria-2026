@@ -1,14 +1,21 @@
 import { useRef } from "react";
+import { useNavigate, useLocation } from "react-router";
 import { motion, useInView } from "framer-motion";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, Instagram } from "lucide-react";
 import { BlurFade } from "@/components/magicui/blur-fade";
 import { Marquee, MarqueeItem } from "@/components/magicui/marquee";
 
-const footerLinks = [
+interface FooterLinkItem {
+  label: string;
+  href: string;
+  isRoute?: boolean;
+}
+
+const footerLinks: FooterLinkItem[] = [
   { label: "Home", href: "#home" },
   { label: "About", href: "#about" },
   { label: "Events", href: "#events" },
-  { label: "Passes", href: "#passes" },
+  { label: "Passes", href: "/passes", isRoute: true },
   { label: "Sponsors", href: "#sponsors" },
   { label: "FAQ", href: "#faq" },
   { label: "Contact", href: "#contact" },
@@ -125,9 +132,26 @@ function GradientDivider() {
 export function Footer() {
   const footerRef = useRef<HTMLElement>(null);
   const inView = useInView(footerRef, { once: true, margin: "-20px" });
+  const navigate = useNavigate();
+  const location = useLocation();
 
-  const scrollTo = (href: string) => {
-    document.querySelector(href)?.scrollIntoView({ behavior: "smooth" });
+  const handleFooterClick = (link: FooterLinkItem) => {
+    if (link.isRoute || link.href.startsWith("/")) {
+      if (location.pathname !== link.href) {
+        navigate(link.href);
+      }
+      window.scrollTo({ top: 0, behavior: "instant" });
+      return;
+    }
+
+    if (location.pathname === "/") {
+      document.querySelector(link.href)?.scrollIntoView({ behavior: "smooth" });
+    } else {
+      navigate("/");
+      setTimeout(() => {
+        document.querySelector(link.href)?.scrollIntoView({ behavior: "smooth" });
+      }, 100);
+    }
   };
 
   return (
@@ -245,7 +269,7 @@ export function Footer() {
                 {footerLinks.map((link) => (
                   <button
                     key={link.href}
-                    onClick={() => scrollTo(link.href)}
+                    onClick={() => handleFooterClick(link)}
                     className="relative min-h-[36px] flex items-center py-1 sm:py-0.5 text-xs sm:text-[11px] text-white/75 sm:text-white/60 tracking-[0.15em] uppercase transition-colors duration-200 hover:text-euphoria-aqua group focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-euphoria-aqua/50 rounded text-left w-fit cursor-pointer"
                   >
                     <span>{link.label}</span>
@@ -260,19 +284,58 @@ export function Footer() {
               <span className="text-xs sm:text-[13px] tracking-[0.25em] uppercase text-white/90 font-bold block mb-3">
                 Contact
               </span>
-              <div className="space-y-2 text-xs text-white/65 sm:text-white/50">
-                <a
-                  href="mailto:sage.euphoria@sageuniversity.in"
-                  className="block min-h-[32px] flex items-center hover:text-white/90 transition-colors duration-200 break-all sm:break-normal focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-euphoria-aqua/50 rounded w-fit"
-                >
-                  sage.euphoria@sageuniversity.in
-                </a>
-                <a
-                  href="mailto:sponsorship@sageuniversity.in"
-                  className="block min-h-[32px] flex items-center hover:text-white/90 transition-colors duration-200 break-all sm:break-normal focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-euphoria-aqua/50 rounded w-fit"
-                >
-                  sponsorship@sageuniversity.in
-                </a>
+              <div className="space-y-3.5 text-xs text-white/70">
+                <div>
+                  <span className="text-[10px] sm:text-[11px] font-bold tracking-[0.15em] uppercase text-euphoria-aqua block mb-1">
+                    Student Coordinators
+                  </span>
+                  <div className="space-y-1 text-white/80">
+                    <p className="flex flex-wrap items-center gap-1.5">
+                      <span>Mayank Tanwar:</span>
+                      <a
+                        href="tel:7014125717"
+                        className="text-white hover:text-euphoria-aqua transition-colors font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-euphoria-aqua/50 rounded"
+                      >
+                        7014125717
+                      </a>
+                    </p>
+                    <p className="flex flex-wrap items-center gap-1.5">
+                      <span>Krishna Goyal:</span>
+                      <a
+                        href="tel:7049019960"
+                        className="text-white hover:text-euphoria-aqua transition-colors font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-euphoria-aqua/50 rounded"
+                      >
+                        7049019960
+                      </a>
+                    </p>
+                  </div>
+                </div>
+
+                <div>
+                  <span className="text-[10px] sm:text-[11px] font-bold tracking-[0.15em] uppercase text-euphoria-gold block mb-1">
+                    Sponsorship Queries
+                  </span>
+                  <div className="space-y-1 text-white/80">
+                    <p className="flex flex-wrap items-center gap-1.5">
+                      <span>Sanket Jain:</span>
+                      <a
+                        href="tel:9977370767"
+                        className="text-white hover:text-euphoria-gold transition-colors font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-euphoria-gold/50 rounded"
+                      >
+                        9977370767
+                      </a>
+                    </p>
+                    <p className="flex flex-wrap items-center gap-1.5">
+                      <span>Ragvendra Dubey:</span>
+                      <a
+                        href="tel:9893422022"
+                        className="text-white hover:text-euphoria-gold transition-colors font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-euphoria-gold/50 rounded"
+                      >
+                        9893422022
+                      </a>
+                    </p>
+                  </div>
+                </div>
               </div>
             </div>
 
@@ -281,18 +344,18 @@ export function Footer() {
               <span className="text-xs sm:text-[13px] tracking-[0.25em] uppercase text-white/90 font-bold block mb-3">
                 Follow Us
               </span>
-              <p className="text-xs text-white/65 sm:text-white/50">
-                Instagram:{" "}
-                <a
-                  href="https://www.instagram.com/sage.euphoria/reels/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label="SAGE Euphoria on Instagram (opens in new tab)"
-                  className="text-white/80 hover:text-euphoria-aqua underline underline-offset-4 decoration-white/30 hover:decoration-euphoria-aqua transition-colors duration-200 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-euphoria-aqua/50 rounded"
-                >
+              <a
+                href="https://www.instagram.com/sage.euphoria/reels/"
+                target="_blank"
+                rel="noopener noreferrer"
+                aria-label="SAGE Euphoria on Instagram @sage.euphoria (opens in new tab)"
+                className="inline-flex items-center gap-2 text-xs text-white/80 hover:text-euphoria-aqua transition-colors duration-200 group focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-euphoria-aqua/50 rounded py-1"
+              >
+                <Instagram className="size-4 text-white/70 group-hover:text-euphoria-aqua transition-colors shrink-0" />
+                <span className="underline underline-offset-4 decoration-white/30 group-hover:decoration-euphoria-aqua">
                   @sage.euphoria
-                </a>
-              </p>
+                </span>
+              </a>
             </div>
           </div>
         </BlurFade>
