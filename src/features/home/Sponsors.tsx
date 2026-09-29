@@ -362,7 +362,7 @@ export function Sponsors() {
                 <motion.div
                   whileHover={{ scale: 1.05, y: -2 }}
                   transition={{ duration: 0.25, ease: "easeOut" }}
-                  className="group flex items-center justify-center aspect-square rounded-xl border border-[rgba(156,80,190,0.18)] bg-gradient-to-b from-[#C2B8CC] to-[#B8B0C2] p-2.5 sm:p-3 transition-all duration-300 hover:from-[#CBC2D6] hover:to-[#C0B7CA] hover:border-[rgba(156,80,190,0.35)] hover:shadow-[inset_0_1px_1px_rgba(255,255,255,0.3),0_4px_16px_rgba(156,80,190,0.16)] shadow-[inset_0_1px_1px_rgba(255,255,255,0.18),0_2px_8px_rgba(0,0,0,0.2)]"
+                  className="group flex items-center justify-center aspect-square rounded-xl border border-[rgba(156,80,190,0.18)] bg-gradient-to-b from-white/95 to-white/90 p-2.5 sm:p-3 transition-all duration-300 hover:from-white hover:to-white/95 hover:border-[rgba(156,80,190,0.35)] hover:shadow-[inset_0_1px_1px_rgba(255,255,255,0.3),0_4px_16px_rgba(156,80,190,0.16)] shadow-[inset_0_1px_1px_rgba(255,255,255,0.18),0_2px_8px_rgba(0,0,0,0.2)]"
                 >
                   <img
                     src={logo.src}
