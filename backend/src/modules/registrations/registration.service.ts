@@ -208,25 +208,7 @@ export class RegistrationService {
         );
       }
 
-      // 5. Prevent duplicate active registrations by email for this event
-      const existingRegistration = await tx.registration.findFirst({
-        where: {
-          eventId: eventLock.id,
-          status: {
-            in: [RegistrationStatus.CONFIRMED, RegistrationStatus.PENDING],
-          },
-          email: { equals: email, mode: "insensitive" },
-        },
-      });
-
-      if (existingRegistration) {
-        throw new HttpError(
-          "An active registration already exists for this email address and event",
-          400
-        );
-      }
-
-      // 6. CAPACITY SAFETY:
+      // 5. CAPACITY SAFETY:
       // Capacity represents the maximum number of active Registration records
       // (individual registration or team registration = 1 record toward capacity).
       if (eventLock.capacity !== null) {
@@ -249,11 +231,11 @@ export class RegistrationService {
 
       // 7. Validate Participant Category and category-specific requirements
       if (participantCategory === ParticipantCategory.SAGE) {
-        if (!scholarNumber) {
-          throw new HttpError("Scholar number is required for SAGE University students", 400);
-        }
-        if (!enrollmentNumber) {
-          throw new HttpError("Enrollment number is required for SAGE University students", 400);
+        if (!scholarNumber && !enrollmentNumber) {
+          throw new HttpError(
+            "Enter either your Scholar Number or Enrollment Number for SAGE University students",
+            400
+          );
         }
         if (!institute) {
           throw new HttpError("Please select your institute", 400);
@@ -786,20 +768,8 @@ export class RegistrationService {
     }
 
     return await prisma.$transaction(async (tx) => {
-      // If manually confirming, also confirm payment if pending
-      if (
-        newStatus === RegistrationStatus.CONFIRMED &&
-        registration.payment &&
-        registration.payment.status !== PaymentStatus.SUCCESS
-      ) {
-        await tx.payment.update({
-          where: { id: registration.payment.id },
-          data: {
-            status: PaymentStatus.SUCCESS,
-            paidAt: new Date(),
-          },
-        });
-      }
+      // Payment history remains an immutable record of actual payment attempts.
+      // Admin manual status action only modifies the registration order status.
 
       const updated = await tx.registration.update({
         where: { id: registrationId },

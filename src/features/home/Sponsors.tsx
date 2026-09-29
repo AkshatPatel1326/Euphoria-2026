@@ -1,23 +1,48 @@
-import { useRef } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { motion, useInView } from "framer-motion";
+import useEmblaCarousel from "embla-carousel-react";
 import { BlurFade } from "@/components/magicui/blur-fade";
+import { Mail } from "lucide-react";
 
-/* ── Featured sponsors (prominent placement) ───────────────── */
-const featuredSponsors = [
+/* ── Current Sponsors Data (Active 2026 Partners) ─────────────
+ * Real verified partner logos from public/assets folder:
+ * 1. Programmers Point
+ * 2. Samatrix.io
+ * 3. SitaBienceIP
+ * 4. Universal Informatics
+ * ──────────────────────────────────────────────────────────── */
+export interface CurrentSponsor {
+  id: string;
+  name: string;
+  logo: string;
+}
+
+export const currentSponsors: CurrentSponsor[] = [
   {
-    src: "/assets/Sage_euphoria_logp.png",
-    label: "SAGE Euphoria 2026",
-    sublabel: "Flagship University Fest",
+    id: "programmers-point",
+    name: "Programmers Point",
+    logo: "/assets/Current Sponsor Programers Point.png",
   },
   {
-    src: "/assets/Past_Sponsors__14_.png",
-    label: "Radio SAGE",
-    sublabel: "Official Media Partner",
+    id: "samatrix",
+    name: "Samatrix.io",
+    logo: "/assets/Current Sponsor Samatrix.png",
+  },
+  {
+    id: "sitabienceip",
+    name: "SitaBienceIP",
+    logo: "/assets/Current Sponsor Sitabienceip.png",
+  },
+  {
+    id: "universal-informatics",
+    name: "Universal Informatics",
+    logo: "/assets/Current Sponsor Universal Informatics.png",
   },
 ];
 
-/* ── Past sponsor logos ────────────────────────────────────── */
-const pastSponsors = [
+/* ── Past sponsor logos (Strictly preserved from existing site) ─ */
+export const pastSponsors = [
+  { src: "/assets/Past_Sponsors__14_.png", alt: "Radio SAGE" },
   { src: "/assets/Past_Sponsors__7_.png", alt: "Partner" },
   { src: "/assets/Past_Sponsors__8_.png", alt: "Partner" },
   { src: "/assets/Past_Sponsors__9_.png", alt: "Partner" },
@@ -46,7 +71,7 @@ function SponsorBackground() {
         className="absolute inset-0"
         style={{
           background:
-            "radial-gradient(ellipse 60% 40% at 50% 90%, rgba(91,27,82,0.12) 0%, transparent 60%)",
+            "radial-gradient(ellipse 60% 40% at 50% 90%, rgba(91,27,82,0.14) 0%, transparent 60%)",
         }}
       />
 
@@ -55,7 +80,7 @@ function SponsorBackground() {
         className="absolute inset-0"
         style={{
           background:
-            "radial-gradient(ellipse 40% 30% at 50% 50%, rgba(175,153,71,0.05) 0%, transparent 50%)",
+            "radial-gradient(ellipse 45% 35% at 50% 35%, rgba(175,153,71,0.06) 0%, transparent 50%)",
         }}
       />
 
@@ -64,7 +89,7 @@ function SponsorBackground() {
         className="absolute inset-0"
         style={{
           background:
-            "radial-gradient(ellipse 30% 25% at 80% 70%, rgba(23,111,99,0.06) 0%, transparent 50%)",
+            "radial-gradient(ellipse 30% 25% at 85% 65%, rgba(23,111,99,0.07) 0%, transparent 50%)",
         }}
       />
 
@@ -101,6 +126,61 @@ export function Sponsors() {
   const sectionRef = useRef<HTMLElement>(null);
   const inView = useInView(sectionRef, { once: true, margin: "-20px" });
 
+  /* Embla Carousel with Infinite Looping */
+  const [emblaRef, emblaApi] = useEmblaCarousel({
+    align: "start",
+    loop: true,
+  });
+
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [scrollSnaps, setScrollSnaps] = useState<number[]>([]);
+  const [isPaused, setIsPaused] = useState(false);
+
+  const scrollPrev = useCallback(() => {
+    if (emblaApi) emblaApi.scrollPrev();
+  }, [emblaApi]);
+
+  const scrollNext = useCallback(() => {
+    if (emblaApi) emblaApi.scrollNext();
+  }, [emblaApi]);
+
+  const scrollTo = useCallback(
+    (index: number) => {
+      if (emblaApi) emblaApi.scrollTo(index);
+    },
+    [emblaApi]
+  );
+
+  const onSelect = useCallback(() => {
+    if (!emblaApi) return;
+    setSelectedIndex(emblaApi.selectedScrollSnap());
+  }, [emblaApi]);
+
+  useEffect(() => {
+    if (!emblaApi) return;
+    setScrollSnaps(emblaApi.scrollSnapList());
+    onSelect();
+    emblaApi.on("select", onSelect);
+    emblaApi.on("reInit", () => {
+      setScrollSnaps(emblaApi.scrollSnapList());
+      onSelect();
+    });
+    return () => {
+      emblaApi.off("select", onSelect);
+    };
+  }, [emblaApi, onSelect]);
+
+  /* ── Automatic Advance: Slides every ~3000ms, paused on hover/focus ── */
+  useEffect(() => {
+    if (!emblaApi || isPaused) return;
+
+    const timer = setInterval(() => {
+      emblaApi.scrollNext();
+    }, 3000);
+
+    return () => clearInterval(timer);
+  }, [emblaApi, isPaused]);
+
   return (
     <section
       id="sponsors"
@@ -112,12 +192,12 @@ export function Sponsors() {
       <div className="relative z-10 mx-auto max-w-[1536px] px-4 sm:px-6 lg:px-8">
         <GradientDivider />
 
-        {/* ── Editorial heading ─────────────────────────────── */}
-        <BlurFade inViewMargin="-20px" className="text-center mb-8 sm:mb-10">
+        {/* ── Editorial Main Heading (Preserved) ──────────────── */}
+        <BlurFade inViewMargin="-20px" className="text-center mb-10 sm:mb-14">
           <div className="inline-flex items-center gap-2.5 px-3.5 sm:px-5 py-1.5 sm:py-2 rounded-full border border-euphoria-gold/50 bg-euphoria-gold/[0.14] mb-4 backdrop-blur-sm">
             <span className="w-2 h-2 rounded-full bg-euphoria-gold animate-pulse" />
             <span className="text-xs sm:text-base lg:text-[17px] font-extrabold tracking-[0.18em] sm:tracking-[0.3em] uppercase text-euphoria-gold">
-              Partners & Sponsors
+              Partners &amp; Sponsors
             </span>
           </div>
           <h2
@@ -130,85 +210,189 @@ export function Sponsors() {
               EUPHORIA
             </span>
           </h2>
-          <p className="mt-4 sm:mt-5 text-sm sm:text-base text-white/80 sm:text-white/75 max-w-md mx-auto leading-relaxed font-normal">
+          <p className="mt-4 sm:mt-5 text-sm sm:text-base text-white/80 sm:text-white/75 max-w-lg mx-auto leading-relaxed font-normal">
             Every great festival is powered by the belief of its partners.
-            <br />
-            These are the names that made Euphoria possible.
+            <br className="hidden sm:inline" />
+            Discover the visionary organizations driving SAGE Euphoria forward.
           </p>
         </BlurFade>
 
-        {/* ── Featured sponsors — prominent presentation ─────── */}
-        <div className="flex flex-col sm:flex-row items-center justify-center gap-8 sm:gap-12 mb-14 sm:mb-16">
-          {featuredSponsors.map((sponsor, i) => (
-            <BlurFade
-              key={sponsor.label}
-              delay={0.15 + i * 0.12}
-              inViewMargin="-80px"
-              className="flex flex-col items-center gap-4 group"
+        {/* ═════════════════════════════════════════════════════════
+            1. CURRENT SPONSORS (AUTOMATIC INFINITE CAROUSEL)
+            ═════════════════════════════════════════════════════════ */}
+        <div className="mb-16 sm:mb-20">
+          {/* Centered Header for Current Sponsors */}
+          <div className="text-center mb-8 sm:mb-10">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-euphoria-gold/30 bg-euphoria-gold/[0.08] mb-3">
+              <span className="w-2 h-2 rounded-full bg-euphoria-gold animate-pulse" />
+              <span className="text-[11px] sm:text-xs font-bold tracking-[0.2em] uppercase text-euphoria-gold">
+                2026 EDITION
+              </span>
+            </div>
+            <h3 className="text-2xl sm:text-3xl lg:text-4xl font-extrabold tracking-tight text-white">
+              SPONSORS
+            </h3>
+            <p className="mt-2 text-xs sm:text-sm sm:text-base text-white/70 max-w-xl mx-auto leading-relaxed">
+              Official presenting brands, title partners, and category champions for Euphoria 2026.
+            </p>
+          </div>
+
+          {/* Autoplay Horizontal Carousel Container */}
+          <div
+            className="relative"
+            onMouseEnter={() => setIsPaused(true)}
+            onMouseLeave={() => setIsPaused(false)}
+            onFocusCapture={() => setIsPaused(true)}
+            onBlurCapture={() => setIsPaused(false)}
+            tabIndex={0}
+            role="region"
+            aria-label="Current Sponsors Auto-Carousel"
+            onKeyDown={(e) => {
+              if (e.key === "ArrowLeft") {
+                e.preventDefault();
+                scrollPrev();
+              } else if (e.key === "ArrowRight") {
+                e.preventDefault();
+                scrollNext();
+              }
+            }}
+          >
+            <div
+              ref={emblaRef}
+              className="overflow-hidden cursor-grab active:cursor-grabbing py-2 -mx-1 px-1"
             >
-              <motion.div
-                whileHover={{ scale: 1.05 }}
-                transition={{ duration: 0.3, ease: "easeOut" }}
-                className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-2xl border border-[rgba(156,80,190,0.2)] bg-gradient-to-b from-[#C2B8CC] to-[#B8B0C2] p-3 flex items-center justify-center transition-all duration-300 shadow-[inset_0_1px_1px_rgba(255,255,255,0.25),0_4px_16px_rgba(0,0,0,0.25)] group-hover:from-[#CBC2D6] group-hover:to-[#C0B7CA] group-hover:border-[rgba(156,80,190,0.35)] group-hover:shadow-[inset_0_1px_1px_rgba(255,255,255,0.35),0_6px_20px_rgba(156,80,190,0.18)]"
-              >
-                <img
-                  src={sponsor.src}
-                  alt={sponsor.label}
-                  className="w-full h-full object-contain transition-transform duration-300"
-                />
-              </motion.div>
-              <div className="text-center">
-                <p className="text-[10px] sm:text-xs font-semibold tracking-[0.2em] uppercase text-white/80 sm:text-white/65 group-hover:text-white transition-colors duration-300">
-                  {sponsor.label}
-                </p>
-                <p className="text-[9px] sm:text-[10px] text-white/60 sm:text-white/45 tracking-wider mt-1">
-                  {sponsor.sublabel}
-                </p>
+              <div className="flex -ml-4 sm:-ml-6 touch-pan-y">
+                {currentSponsors.map((sponsor) => (
+                  <div
+                    key={sponsor.id}
+                    className="min-w-0 shrink-0 grow-0 basis-[90%] sm:basis-1/2 lg:basis-1/3 pl-4 sm:pl-6"
+                  >
+                    <motion.div
+                      whileHover={{ y: -4 }}
+                      transition={{ duration: 0.3, ease: "easeOut" }}
+                      className="group relative h-full flex flex-col justify-center items-center p-6 sm:p-7 rounded-2xl border border-white/[0.09] bg-gradient-to-b from-[#181126]/90 via-[#100a1c]/90 to-[#090510]/95 backdrop-blur-xl shadow-[0_8px_32px_rgba(0,0,0,0.36)] transition-all duration-300 hover:border-euphoria-gold/45 hover:shadow-[0_12px_40px_rgba(175,153,71,0.12)] min-h-[290px] overflow-hidden"
+                    >
+
+
+                      {/* Ambient gradient glows */}
+                      <div className="absolute -top-24 -right-24 w-44 h-44 bg-euphoria-gold/5 rounded-full blur-3xl pointer-events-none group-hover:bg-euphoria-gold/15 transition-all duration-500" />
+                      <div className="absolute -bottom-24 -left-24 w-44 h-44 bg-euphoria-purple/5 rounded-full blur-3xl pointer-events-none group-hover:bg-euphoria-purple/15 transition-all duration-500" />
+
+                      {/* Center Prominent Logo Stage (High Contrast & Undistorted Contain) */}
+                      <div className="w-full relative h-36 sm:h-40 rounded-xl bg-gradient-to-b from-white/95 to-white/90 p-4 sm:p-5 flex items-center justify-center shadow-[inset_0_1px_1px_rgba(255,255,255,0.4),0_4px_16px_rgba(0,0,0,0.25)] border border-white/20 group-hover:shadow-[0_8px_24px_rgba(175,153,71,0.18)] transition-all duration-300 z-10">
+                        <img
+                          src={sponsor.logo}
+                          alt={sponsor.name}
+                          className="w-full h-full object-contain filter drop-shadow-sm transition-transform duration-300 group-hover:scale-105"
+                          loading="lazy"
+                        />
+                      </div>
+
+                      {/* Sponsor Name */}
+                      <h4 className="text-base sm:text-lg font-bold text-white group-hover:text-euphoria-gold transition-colors duration-200 mt-4 text-center z-10">
+                        {sponsor.name}
+                      </h4>
+                    </motion.div>
+                  </div>
+                ))}
               </div>
-            </BlurFade>
-          ))}
-        </div>
+            </div>
 
-        {/* ── Divider line ─────────────────────────────────── */}
-        <div className="flex items-center justify-center gap-4 mb-14">
-          <div className="h-px flex-1 max-w-[120px] bg-gradient-to-r from-transparent to-white/[0.08]" />
-          <span className="text-[9px] tracking-[0.25em] sm:tracking-[0.35em] uppercase text-white/65 sm:text-white/45 font-medium">
-            Past Sponsors &amp; Partners
-          </span>
-          <div className="h-px flex-1 max-w-[120px] bg-gradient-to-l from-transparent to-white/[0.08]" />
-        </div>
-
-        {/* ── Sponsor logo grid — staggered reveal ──────────── */}
-        <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2.5 sm:gap-3">
-          {pastSponsors.map((logo, i) => (
-            <BlurFade
-              key={logo.src}
-              delay={0.3 + i * 0.035}
-              duration={0.45}
-              inViewMargin="-50px"
-            >
-              <motion.div
-                whileHover={{ scale: 1.06, y: -2 }}
-                transition={{ duration: 0.25, ease: "easeOut" }}
-                className="group flex items-center justify-center aspect-square rounded-xl border border-[rgba(156,80,190,0.18)] bg-gradient-to-b from-[#C2B8CC] to-[#B8B0C2] p-2.5 sm:p-3 transition-all duration-300 hover:from-[#CBC2D6] hover:to-[#C0B7CA] hover:border-[rgba(156,80,190,0.35)] hover:shadow-[inset_0_1px_1px_rgba(255,255,255,0.3),0_4px_16px_rgba(156,80,190,0.16)] shadow-[inset_0_1px_1px_rgba(255,255,255,0.18),0_2px_8px_rgba(0,0,0,0.2)]"
-              >
-                <img
-                  src={logo.src}
-                  alt={logo.alt}
-                  className="w-full h-full object-contain transition-transform duration-300"
-                  loading="lazy"
+            {/* Pagination Dots (Visual Indicator of Current Slide) */}
+            <div className="flex items-center justify-center gap-2 mt-6 sm:mt-8">
+              {scrollSnaps.map((_, index) => (
+                <button
+                  key={index}
+                  type="button"
+                  onClick={() => scrollTo(index)}
+                  role="tab"
+                  aria-selected={selectedIndex === index}
+                  aria-label={`Go to sponsor ${index + 1}`}
+                  className={`h-2 rounded-full transition-all duration-300 cursor-pointer ${selectedIndex === index
+                      ? "w-7 sm:w-8 bg-gradient-to-r from-euphoria-gold to-euphoria-purple shadow-[0_0_12px_rgba(175,153,71,0.5)]"
+                      : "w-2 bg-white/20 hover:bg-white/40"
+                    }`}
                 />
-              </motion.div>
-            </BlurFade>
-          ))}
+              ))}
+            </div>
+          </div>
         </div>
 
-        {/* ── Partnership inquiry ──────────────────── */}
-        <BlurFade delay={0.5} inViewMargin="-60px" className="text-center mt-10 sm:mt-12">
-          <p className="text-[10px] sm:text-[11px] text-white/65 sm:text-white/50 tracking-[0.14em] sm:tracking-[0.2em] px-4 leading-relaxed">
-            For partnership inquiries:{" "}
-            <span className="text-euphoria-gold/85 font-semibold break-all sm:break-normal">sponsorship@sageuniversity.in</span>
-          </p>
+        {/* ═════════════════════════════════════════════════════════
+            2. PAST SPONSORS & PARTNERS (SECONDARY ARCHIVE GRID)
+            ═════════════════════════════════════════════════════════ */}
+        <div>
+          {/* Section Divider Line with Badge */}
+          <div className="relative mb-12 sm:mb-14">
+            <div className="absolute inset-0 flex items-center" aria-hidden="true">
+              <div className="w-full border-t border-white/[0.08]" />
+            </div>
+            <div className="relative flex justify-center">
+              <span className="bg-euphoria-dark px-4 py-1 text-[10px] sm:text-xs tracking-[0.25em] sm:tracking-[0.35em] uppercase text-white/50 border border-white/10 rounded-full backdrop-blur-md">
+                Legacy Archive · Previous Editions
+              </span>
+            </div>
+          </div>
+
+          {/* Past Sponsors Editorial Heading */}
+          <BlurFade inViewMargin="-20px" className="text-center mb-8 sm:mb-10">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full border border-white/10 bg-white/[0.03] mb-3">
+              <span className="w-1.5 h-1.5 rounded-full bg-euphoria-purple" />
+              <span className="text-[10px] sm:text-xs font-semibold tracking-[0.2em] uppercase text-white/60">
+                Previous Chapters
+              </span>
+            </div>
+            <h3 className="text-xl sm:text-2xl lg:text-3xl font-bold tracking-tight text-white/90 uppercase">
+              PAST SPONSORS &amp; PARTNERS
+            </h3>
+            <p className="mt-2 text-xs sm:text-sm text-white/60 max-w-lg mx-auto leading-relaxed">
+              Honoring the visionary brands, organizations, and media partners that powered the legacy of Euphoria in previous editions.
+            </p>
+          </BlurFade>
+
+          {/* Compact Secondary Grid: Smaller cards, clean responsive layout, no auto-slider */}
+          <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2.5 sm:gap-3 max-w-6xl mx-auto">
+            {pastSponsors.map((logo, i) => (
+              <BlurFade
+                key={logo.src}
+                delay={0.1 + i * 0.025}
+                duration={0.4}
+                inViewMargin="-40px"
+              >
+                <motion.div
+                  whileHover={{ scale: 1.05, y: -2 }}
+                  transition={{ duration: 0.25, ease: "easeOut" }}
+                  className="group flex items-center justify-center aspect-square rounded-xl border border-[rgba(156,80,190,0.18)] bg-gradient-to-b from-[#C2B8CC] to-[#B8B0C2] p-2.5 sm:p-3 transition-all duration-300 hover:from-[#CBC2D6] hover:to-[#C0B7CA] hover:border-[rgba(156,80,190,0.35)] hover:shadow-[inset_0_1px_1px_rgba(255,255,255,0.3),0_4px_16px_rgba(156,80,190,0.16)] shadow-[inset_0_1px_1px_rgba(255,255,255,0.18),0_2px_8px_rgba(0,0,0,0.2)]"
+                >
+                  <img
+                    src={logo.src}
+                    alt={logo.alt}
+                    title={logo.alt}
+                    className="w-full h-full object-contain transition-transform duration-300 group-hover:scale-105"
+                    loading="lazy"
+                  />
+                </motion.div>
+              </BlurFade>
+            ))}
+          </div>
+        </div>
+
+        {/* ── Partnership Inquiry Callout ─────────────────────── */}
+        <BlurFade delay={0.3} inViewMargin="-40px" className="text-center mt-12 sm:mt-16">
+          <div className="inline-flex flex-col sm:flex-row items-center justify-center gap-2 sm:gap-3 px-5 sm:px-6 py-3.5 rounded-2xl border border-white/[0.08] bg-white/[0.02] backdrop-blur-md max-w-xl mx-auto">
+            <div className="flex items-center gap-2 text-euphoria-gold">
+              <Mail className="w-4 h-4 shrink-0 text-euphoria-gold" />
+              <span className="text-xs sm:text-sm font-semibold tracking-wider uppercase text-euphoria-gold">
+                Partnership Inquiries:
+              </span>
+            </div>
+            <a
+              href="mailto:sponsorship@sageuniversity.in"
+              className="text-xs sm:text-sm text-euphoria-gold/85 hover:text-euphoria-gold font-semibold underline underline-offset-4 decoration-euphoria-gold/30 hover:decoration-euphoria-gold transition-colors break-all sm:break-normal"
+            >
+              sponsorship@sageuniversity.in
+            </a>
+          </div>
         </BlurFade>
       </div>
     </section>

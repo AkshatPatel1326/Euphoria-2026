@@ -2,6 +2,7 @@ import { useState } from "react";
 import { motion } from "framer-motion";
 import type { EuphoriaEvent, EventCategory } from "@/data/events";
 import { getRulebookUrl } from "@/data/rulebooks";
+import { resolveEventPoster, handlePosterError } from "@/lib/poster-resolver";
 
 const categoryAccent: Record<EventCategory, string> = {
   cultural: "text-euphoria-purple",
@@ -121,21 +122,29 @@ const assetFallbacks: Record<string, string> = {
   "/assets/Battle_of_brands.jpg.jpeg": "/assets/battle of Brands.jpg",
   "/assets/Battle_of_brands.jpg": "/assets/battle of Brands.jpg",
   "/assets/Battle of Brands.jpg": "/assets/battle of Brands.jpg",
-  "/assets/The_great_debate.jpg": "/assets/Ther gerat Debate.jpg",
-  "/assets/The great debate.jpg": "/assets/Ther gerat Debate.jpg",
-  "/assets/The great Debate.jpg": "/assets/Ther gerat Debate.jpg",
-  "/assets/VI.jpg": "/assets/Vocal Ink.jpg",
-  "/assets/Vocal ink.jpg": "/assets/Vocal Ink.jpg",
+  "/assets/The_great_debate.jpg": "/assets/The great Debate.png",
+  "/assets/The great debate.jpg": "/assets/The great Debate.png",
+  "/assets/The great Debate.jpg": "/assets/The great Debate.png",
+  "/assets/Ther gerat Debate.jpg": "/assets/The great Debate.png",
+  "/assets/The great Debate.png": "/assets/The great Debate.png",
+  "/assets/VI.jpg": "/assets/Vocal Ink.png",
+  "/assets/Vocal ink.jpg": "/assets/Vocal Ink.png",
+  "/assets/Vocal Ink.jpg": "/assets/Vocal Ink.png",
+  "/assets/Vocal Ink.png": "/assets/Vocal Ink.png",
 
   /* ── Science & Technology fallbacks ── */
   "/assets/Idea_spark.jpg": "/assets/Idea Spark.jpg",
   "/assets/Idea spark.jpg": "/assets/Idea Spark.jpg",
-  "/assets/Model_Product_Making.jpeg": "/assets/Model and product making presentation.jpg",
-  "/assets/Model Product Making presentation.jpg": "/assets/Model and product making presentation.jpg",
-  "/assets/Model Product making.jpg": "/assets/Model and product making presentation.jpg",
-  "/assets/Oral_Poster_Presentation.jpeg": "/assets/Oral and postyer presentation.jpg",
-  "/assets/Oral Poster Presentation.jpg": "/assets/Oral and postyer presentation.jpg",
-  "/assets/Oral poster presentation.jpg": "/assets/Oral and postyer presentation.jpg",
+  "/assets/Model_Product_Making.jpeg": "/assets/Model Product Making.png",
+  "/assets/Model Product Making presentation.jpg": "/assets/Model Product Making.png",
+  "/assets/Model Product making.jpg": "/assets/Model Product Making.png",
+  "/assets/Model and product making presentation.jpg": "/assets/Model Product Making.png",
+  "/assets/Model Product Making.png": "/assets/Model Product Making.png",
+  "/assets/Oral_Poster_Presentation.jpeg": "/assets/Oral Poster Presentation.png",
+  "/assets/Oral Poster Presentation.jpg": "/assets/Oral Poster Presentation.png",
+  "/assets/Oral poster presentation.jpg": "/assets/Oral Poster Presentation.png",
+  "/assets/Oral and postyer presentation.jpg": "/assets/Oral Poster Presentation.png",
+  "/assets/Oral Poster Presentation.png": "/assets/Oral Poster Presentation.png",
   "/assets/Lan_Gaming.jpeg": "/assets/Lan gaming.jpg",
   "/assets/Lan Gaming.jpg": "/assets/Lan gaming.jpg",
   "/assets/lan gaming.jpg": "/assets/Lan gaming.jpg",
@@ -148,28 +157,24 @@ const assetFallbacks: Record<string, string> = {
   "/assets/decode Spyder.jpg": "/assets/Decoder spyder.jpg",
   "/assets/Junkyard Wars.jpg": "/assets/Junkyard wars.jpg",
   "/assets/Junkyard wards.jpg": "/assets/Junkyard wars.jpg",
-  "/assets/Bridge_Making.jpeg": "/assets/Bridge making.jpg",
-  "/assets/Bridge Making.jpg": "/assets/Bridge making.jpg",
+  "/assets/Bridge_Making.jpeg": "/assets/Bridge making.jpeg",
+  "/assets/Bridge Making.jpg": "/assets/Bridge making.jpeg",
+  "/assets/Bridge making.jpg": "/assets/Bridge making.jpeg",
+  "/assets/Bridge making.jpeg": "/assets/Bridge making.jpeg",
 };
 
 /* Poster display - real image or branded placeholder */
 function EventPoster({ event }: { event: EuphoriaEvent }) {
-  if (event.poster) {
+  const posterUrl = resolveEventPoster(event.poster);
+  if (posterUrl) {
     return (
       <div className="relative w-full aspect-[3/4] overflow-hidden rounded-lg bg-euphoria-darker">
         <img
-          src={event.poster}
+          src={posterUrl}
           alt={`${event.name} poster`}
           className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-105"
           loading="lazy"
-          onError={(e) => {
-            const current = e.currentTarget.getAttribute("src") || "";
-            const decoded = decodeURIComponent(current);
-            const fallback = assetFallbacks[current] || assetFallbacks[decoded];
-            if (fallback && e.currentTarget.src !== fallback) {
-              e.currentTarget.src = fallback;
-            }
-          }}
+          onError={handlePosterError}
         />
         <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-500" />
       </div>

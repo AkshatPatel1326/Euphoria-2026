@@ -272,11 +272,7 @@ export default function PassesPage() {
           <div className="pt-4 border-t border-white/[0.06] flex flex-wrap items-center justify-center sm:justify-start gap-x-6 gap-y-2 text-[11px] sm:text-xs text-white/60">
             <span className="inline-flex items-center gap-1.5">
               <ShieldCheck className="size-3.5 text-euphoria-aqua" />
-              <span>Instant Digital QR E-Ticket</span>
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <Zap className="size-3.5 text-euphoria-gold" />
-              <span>Secure Easebuzz Checkout</span>
+              <span>Instant Digital QR E-Pass</span>
             </span>
             <span className="inline-flex items-center gap-1.5">
               <Calendar className="size-3.5 text-euphoria-purple" />

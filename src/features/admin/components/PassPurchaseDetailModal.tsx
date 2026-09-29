@@ -25,6 +25,8 @@ import {
   BookOpen,
   Users,
 } from "lucide-react";
+import { PaymentHistoryCard } from "./PaymentHistoryCard";
+import { parsePaymentHistory, formatPaymentDateTime } from "@/lib/payment-history";
 
 interface PassPurchaseDetailModalProps {
   purchase: AdminPassPurchase | null;
@@ -44,6 +46,8 @@ export function PassPurchaseDetailModal({
   onDelete,
 }: PassPurchaseDetailModalProps) {
   if (!purchase) return null;
+
+  const parsedPayment = parsePaymentHistory(purchase.payment, purchase.createdAt);
 
   const getStatusBadge = (status: string) => {
     switch (status) {
@@ -322,6 +326,24 @@ export function PassPurchaseDetailModal({
                 <span className="text-xs text-white/50 block">Payment Status</span>
                 <div className="mt-0.5">{getPaymentBadge(purchase.payment?.status)}</div>
               </div>
+              <div>
+                <span className="text-xs text-white/50 block">Last Payment Attempt</span>
+                <span className="text-xs text-white font-medium block">
+                  {formatPaymentDateTime(parsedPayment.lastPaymentAttempt)}
+                </span>
+                {parsedPayment.lastPaymentAttemptDetails && (
+                  <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                    <span className="text-[10px] font-semibold text-white/90 uppercase">
+                      {parsedPayment.lastPaymentAttemptDetails.status}
+                    </span>
+                    {parsedPayment.lastPaymentAttemptDetails.transactionId && (
+                      <span className="text-[10px] font-mono text-white/50 truncate max-w-[180px]">
+                        Txn: {parsedPayment.lastPaymentAttemptDetails.transactionId}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </div>
               {purchase.payment?.method && (
                 <div>
                   <span className="text-xs text-white/50 block">Payment Method</span>
@@ -352,6 +374,14 @@ export function PassPurchaseDetailModal({
                   </span>
                 </div>
               )}
+            </div>
+
+            {/* Payment History Timeline */}
+            <div className="mt-3">
+              <PaymentHistoryCard
+                payment={purchase.payment}
+                fallbackCreatedAt={purchase.createdAt}
+              />
             </div>
           </div>
 

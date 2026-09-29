@@ -1,4 +1,4 @@
-import { useState, useCallback, useMemo, useEffect } from "react";
+import { useState, useCallback, useMemo, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   X,
@@ -26,6 +26,7 @@ import {
 import type { EuphoriaEvent, ParticipantCategory, PaymentStatus } from "@/data/events";
 import { apiPost } from "@/lib/api";
 import { EuphoriaOtpInput } from "./EuphoriaOtpInput";
+import { resolveEventPoster, handlePosterError } from "@/lib/poster-resolver";
 import {
   SAGE_INSTITUTES,
   SAGE_YEARS,
@@ -375,6 +376,10 @@ export function RegistrationFlow({
     setErrors((prev) => {
       const next = { ...prev };
       delete next[key];
+      if (key === "scholarNumber" || key === "enrollmentNumber") {
+        delete next.scholarNumber;
+        delete next.enrollmentNumber;
+      }
       return next;
     });
   }, []);
@@ -395,8 +400,9 @@ export function RegistrationFlow({
       else if (!/^\d{10}$/.test(details.phone.replace(/\D/g, ""))) errs.phone = "Enter a valid 10-digit number";
 
       if (participantType === "sage") {
-        if (!details.scholarNumber?.trim()) errs.scholarNumber = "Scholar number is required";
-        if (!details.enrollmentNumber?.trim()) errs.enrollmentNumber = "Enrollment number is required";
+        if (!details.scholarNumber?.trim()) {
+          errs.scholarNumber = "Enter your Scholar Number or Enrollment Number.";
+        }
         if (!details.institute?.trim()) errs.institute = "Please select your institute.";
         if (!details.year?.trim()) errs.year = "Please select your year.";
       }
@@ -615,6 +621,73 @@ export function RegistrationFlow({
     : step === "pending" ? 90
     : ((currentIdx + 1) / allSteps.length) * 100;
 
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  // Auto-focus panel on mount so keyboard navigation is scoped and immediately active
+  useEffect(() => {
+    panelRef.current?.focus();
+  }, []);
+
+  const handleKeyDown = useCallback(
+    (e: React.KeyboardEvent) => {
+      // 1. ESC handling: move to previous step
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+
+        // At step 1 ("summary") or during processing, preserve state (do not navigate away)
+        if (step === "summary" || currentIdx <= 0 || step === "pending" || step === "success") {
+          return;
+        }
+
+        prev();
+        return;
+      }
+
+      // 2. ENTER handling: proceed to next step applying existing validation
+      if (e.key === "Enter") {
+        // Prevent key repeat multiple submissions
+        if (e.repeat) {
+          e.preventDefault();
+          return;
+        }
+
+        // Do not intercept if user is inside a multi-line textarea
+        const target = e.target as HTMLElement | null;
+        if (target && target.tagName === "TEXTAREA") {
+          return;
+        }
+
+        // While an async action is already processing, do not trigger submission
+        if (isSubmitting || isSendingOtp || isVerifyingOtp) {
+          e.preventDefault();
+          return;
+        }
+
+        if (step === "pending" || step === "success") {
+          return;
+        }
+
+        if (step === "failed") {
+          e.preventDefault();
+          setPaymentStatus(null);
+          setStep("payment");
+          return;
+        }
+
+        if (step === "verify") {
+          e.preventDefault();
+          verifyOtp();
+          return;
+        }
+
+        e.preventDefault();
+        next();
+      }
+    },
+    [step, currentIdx, prev, next, verifyOtp, isSubmitting, isSendingOtp, isVerifyingOtp]
+  );
+
   return (
     <>
       {/* Backdrop */}
@@ -629,11 +702,14 @@ export function RegistrationFlow({
 
       {/* Panel */}
       <motion.div
+        ref={panelRef}
+        tabIndex={-1}
+        onKeyDown={handleKeyDown}
         initial={{ opacity: 0, y: 40 }}
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, y: 40 }}
         transition={{ duration: 0.4, ease: "easeOut" }}
-        className="fixed inset-4 sm:inset-6 md:inset-8 lg:inset-y-6 lg:inset-x-auto lg:left-1/2 lg:-translate-x-1/2 lg:w-full lg:max-w-2xl z-[61] bg-euphoria-surface/98 backdrop-blur-2xl border border-white/[0.06] rounded-2xl overflow-hidden flex flex-col"
+        className="fixed inset-4 sm:inset-6 md:inset-8 lg:inset-y-6 lg:inset-x-auto lg:left-1/2 lg:-translate-x-1/2 lg:w-full lg:max-w-2xl z-[61] bg-euphoria-surface/98 backdrop-blur-2xl border border-white/[0.06] rounded-2xl overflow-hidden flex flex-col focus:outline-none"
       >
         {/* ── Header ── */}
         <div className="flex items-center justify-between px-5 sm:px-6 py-4 border-b border-white/[0.06]">
@@ -924,7 +1000,12 @@ function SummaryStep({
       {/* Event poster */}
       {event.poster && (
         <div className="w-full max-w-xs mx-auto aspect-[3/4] rounded-xl overflow-hidden border border-white/[0.06]">
-          <img src={event.poster} alt={event.name} className="w-full h-full object-cover" />
+          <img
+            src={resolveEventPoster(event.poster) || event.poster}
+            alt={event.name}
+            onError={handlePosterError}
+            className="w-full h-full object-cover"
+          />
         </div>
       )}
 
@@ -1162,21 +1243,21 @@ function DetailsStep({
         {/* ── SAGE Student fields ── */}
         {participantType === "sage" && (
           <>
+            <div className="rounded-lg bg-white/[0.03] border border-white/[0.08] p-3 text-xs text-white/70">
+              <p className="text-[11px] font-medium text-euphoria-gold/90 mb-0.5">
+                SAGE STUDENT ID REQUIREMENT
+              </p>
+              <p className="text-[11px] text-white/50 leading-relaxed">
+                Enter either your <span className="text-white/80 font-medium">Scholar Number</span> or <span className="text-white/80 font-medium">Enrollment Number</span> (either one is sufficient).
+              </p>
+            </div>
             <Input
-              label="Scholar Number"
+              label="Scholar Number / Enrollment Number"
               icon={Hash}
               value={details.scholarNumber || ""}
               onChange={(v) => updateDetail("scholarNumber", v)}
-              placeholder="Your scholar number"
+              placeholder="Enter your Scholar Number or Enrollment Number"
               error={errors.scholarNumber}
-            />
-            <Input
-              label="Enrollment Number"
-              icon={Hash}
-              value={details.enrollmentNumber || ""}
-              onChange={(v) => updateDetail("enrollmentNumber", v)}
-              placeholder="Your enrollment number"
-              error={errors.enrollmentNumber}
             />
             <Select
               label="Institute"
@@ -1442,8 +1523,7 @@ function ReviewStep({
           { label: "Phone", value: details.phone },
           ...(participantType === "sage"
             ? [
-                { label: "Scholar No.", value: details.scholarNumber || "" },
-                { label: "Enrollment", value: details.enrollmentNumber || "" },
+                { label: "Scholar / Enrollment No.", value: details.scholarNumber || details.enrollmentNumber || "" },
                 { label: "Institute", value: details.institute || "" },
                 { label: "Year", value: details.year || "" },
                 { label: "Semester", value: details.year ? getSemesterFromYear(details.year) : "" },

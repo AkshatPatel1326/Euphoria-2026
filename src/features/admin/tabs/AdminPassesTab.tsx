@@ -45,6 +45,7 @@ import {
 import { PassPurchaseDetailModal } from "../components/PassPurchaseDetailModal";
 import { AdminConfirmDialog } from "../components/AdminConfirmDialog";
 import { toast } from "sonner";
+import { parsePaymentHistory, formatPaymentDateTime } from "@/lib/payment-history";
 import {
   Search,
   Download,
@@ -798,6 +799,11 @@ export function AdminPassesTab({
                         >
                           {purchase.payment?.status === "SUCCESS" ? "Paid" : "Pending"}
                         </Badge>
+                        {purchase.payment && (
+                          <span className="text-[10px] text-white/45">
+                            Last: {formatPaymentDateTime(parsePaymentHistory(purchase.payment, purchase.createdAt).lastPaymentAttempt)}
+                          </span>
+                        )}
                       </div>
 
                       <div className="flex items-center gap-1">
@@ -897,16 +903,23 @@ export function AdminPassesTab({
 
                         {/* Payment */}
                         <TableCell>
-                          <Badge
-                            variant="outline"
-                            className={
-                              purchase.payment?.status === "SUCCESS"
-                                ? "border-emerald-500/30 text-emerald-300 bg-emerald-500/15 font-semibold text-[10px]"
-                                : "border-amber-500/30 text-amber-300 bg-amber-500/15 font-semibold text-[10px]"
-                            }
-                          >
-                            {purchase.payment?.status === "SUCCESS" ? "Paid" : "Pending"}
-                          </Badge>
+                          <div className="space-y-0.5">
+                            <Badge
+                              variant="outline"
+                              className={
+                                purchase.payment?.status === "SUCCESS"
+                                  ? "border-emerald-500/30 text-emerald-300 bg-emerald-500/15 font-semibold text-[10px]"
+                                  : "border-amber-500/30 text-amber-300 bg-amber-500/15 font-semibold text-[10px]"
+                              }
+                            >
+                              {purchase.payment?.status === "SUCCESS" ? "Paid" : "Pending"}
+                            </Badge>
+                            {purchase.payment && (
+                              <p className="text-[10px] text-white/45 whitespace-nowrap">
+                                Last: {formatPaymentDateTime(parsePaymentHistory(purchase.payment, purchase.createdAt).lastPaymentAttempt)}
+                              </p>
+                            )}
+                          </div>
                         </TableCell>
 
                         {/* Date */}

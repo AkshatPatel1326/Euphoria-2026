@@ -5,6 +5,7 @@ import { events as staticEvents, type EuphoriaEvent } from "@/data/events";
 import { getRulebookUrl } from "@/data/rulebooks";
 import { deriveDayFromDate } from "@/hooks/use-events";
 import { RegistrationFlow } from "@/features/registrations/components/RegistrationFlow";
+import { resolveEventPoster, handlePosterError } from "@/lib/poster-resolver";
 
 const categoryColor: Record<string, string> = {
   cultural: "text-euphoria-purple",
@@ -129,21 +130,29 @@ const assetFallbacks: Record<string, string> = {
   "/assets/Battle_of_brands.jpg.jpeg": "/assets/battle of Brands.jpg",
   "/assets/Battle_of_brands.jpg": "/assets/battle of Brands.jpg",
   "/assets/Battle of Brands.jpg": "/assets/battle of Brands.jpg",
-  "/assets/The_great_debate.jpg": "/assets/Ther gerat Debate.jpg",
-  "/assets/The great debate.jpg": "/assets/Ther gerat Debate.jpg",
-  "/assets/The great Debate.jpg": "/assets/Ther gerat Debate.jpg",
-  "/assets/VI.jpg": "/assets/Vocal Ink.jpg",
-  "/assets/Vocal ink.jpg": "/assets/Vocal Ink.jpg",
+  "/assets/The_great_debate.jpg": "/assets/The great Debate.png",
+  "/assets/The great debate.jpg": "/assets/The great Debate.png",
+  "/assets/The great Debate.jpg": "/assets/The great Debate.png",
+  "/assets/Ther gerat Debate.jpg": "/assets/The great Debate.png",
+  "/assets/The great Debate.png": "/assets/The great Debate.png",
+  "/assets/VI.jpg": "/assets/Vocal Ink.png",
+  "/assets/Vocal ink.jpg": "/assets/Vocal Ink.png",
+  "/assets/Vocal Ink.jpg": "/assets/Vocal Ink.png",
+  "/assets/Vocal Ink.png": "/assets/Vocal Ink.png",
 
   /* ── Science & Technology fallbacks ── */
   "/assets/Idea_spark.jpg": "/assets/Idea Spark.jpg",
   "/assets/Idea spark.jpg": "/assets/Idea Spark.jpg",
-  "/assets/Model_Product_Making.jpeg": "/assets/Model and product making presentation.jpg",
-  "/assets/Model Product Making presentation.jpg": "/assets/Model and product making presentation.jpg",
-  "/assets/Model Product making.jpg": "/assets/Model and product making presentation.jpg",
-  "/assets/Oral_Poster_Presentation.jpeg": "/assets/Oral and postyer presentation.jpg",
-  "/assets/Oral Poster Presentation.jpg": "/assets/Oral and postyer presentation.jpg",
-  "/assets/Oral poster presentation.jpg": "/assets/Oral and postyer presentation.jpg",
+  "/assets/Model_Product_Making.jpeg": "/assets/Model Product Making.png",
+  "/assets/Model Product Making presentation.jpg": "/assets/Model Product Making.png",
+  "/assets/Model Product making.jpg": "/assets/Model Product Making.png",
+  "/assets/Model and product making presentation.jpg": "/assets/Model Product Making.png",
+  "/assets/Model Product Making.png": "/assets/Model Product Making.png",
+  "/assets/Oral_Poster_Presentation.jpeg": "/assets/Oral Poster Presentation.png",
+  "/assets/Oral Poster Presentation.jpg": "/assets/Oral Poster Presentation.png",
+  "/assets/Oral poster presentation.jpg": "/assets/Oral Poster Presentation.png",
+  "/assets/Oral and postyer presentation.jpg": "/assets/Oral Poster Presentation.png",
+  "/assets/Oral Poster Presentation.png": "/assets/Oral Poster Presentation.png",
   "/assets/Lan_Gaming.jpeg": "/assets/Lan gaming.jpg",
   "/assets/Lan Gaming.jpg": "/assets/Lan gaming.jpg",
   "/assets/lan gaming.jpg": "/assets/Lan gaming.jpg",
@@ -156,8 +165,10 @@ const assetFallbacks: Record<string, string> = {
   "/assets/decode Spyder.jpg": "/assets/Decoder spyder.jpg",
   "/assets/Junkyard Wars.jpg": "/assets/Junkyard wars.jpg",
   "/assets/Junkyard wards.jpg": "/assets/Junkyard wars.jpg",
-  "/assets/Bridge_Making.jpeg": "/assets/Bridge making.jpg",
-  "/assets/Bridge Making.jpg": "/assets/Bridge making.jpg",
+  "/assets/Bridge_Making.jpeg": "/assets/Bridge making.jpeg",
+  "/assets/Bridge Making.jpg": "/assets/Bridge making.jpeg",
+  "/assets/Bridge making.jpg": "/assets/Bridge making.jpeg",
+  "/assets/Bridge making.jpeg": "/assets/Bridge making.jpeg",
 };
 
 function parseCoordinators(raw?: string | null): string[] {
@@ -520,25 +531,27 @@ export function EventDetailModal({
   // Active event stage is the absolute single source of truth for all displayed data
   const activeEvent = useMemo<EuphoriaEvent | null>(() => {
     if (!event) return null;
+    let selected: EuphoriaEvent | null = event;
     if (mngPool) {
-      return mngPool[mngVariant][mngStage];
+      selected = mngPool[mngVariant][mngStage];
+    } else if (sparkPool) {
+      selected = sparkPool[sparkVariant];
+    } else if (mhPool) {
+      selected = mhPool[mhStage];
+    } else if (ffPool) {
+      selected = ffPool[ffVariant];
+    } else if (bmPool) {
+      selected = bmPool[bmVariant];
+    } else if (stageOnlyPool) {
+      selected = stageOnlyPool[swaraStage];
     }
-    if (sparkPool) {
-      return sparkPool[sparkVariant];
+
+    if (!selected) return null;
+    const resolvedPoster = resolveEventPoster(selected.poster);
+    if (resolvedPoster !== selected.poster) {
+      return { ...selected, poster: resolvedPoster };
     }
-    if (mhPool) {
-      return mhPool[mhStage];
-    }
-    if (ffPool) {
-      return ffPool[ffVariant];
-    }
-    if (bmPool) {
-      return bmPool[bmVariant];
-    }
-    if (stageOnlyPool) {
-      return stageOnlyPool[swaraStage];
-    }
-    return event;
+    return selected;
   }, [event, mngPool, mngVariant, mngStage, sparkPool, sparkVariant, mhPool, mhStage, ffPool, ffVariant, bmPool, bmVariant, stageOnlyPool, swaraStage]);
 
   const rulebookUrl = useMemo(() => {
@@ -599,15 +612,7 @@ export function EventDetailModal({
                     key={activeEvent.id}
                     src={activeEvent.poster}
                     alt={`${activeEvent.name} poster`}
-                    className="max-w-full max-h-[45vh] lg:max-h-full w-auto h-auto object-contain rounded-xl shadow-2xl border border-white/[0.08] transition-opacity duration-300"
-                    onError={(e) => {
-                      const current = e.currentTarget.getAttribute("src") || "";
-                      const decoded = decodeURIComponent(current);
-                      const fallback = assetFallbacks[current] || assetFallbacks[decoded];
-                      if (fallback && e.currentTarget.src !== fallback) {
-                        e.currentTarget.src = fallback;
-                      }
-                    }}
+                    onError={handlePosterError}
                   />
                 ) : (
                   <div

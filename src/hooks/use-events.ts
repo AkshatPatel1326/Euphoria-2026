@@ -11,6 +11,7 @@ import {
   type EventCategory,
   type RegistrationType,
 } from "@/data/events";
+import { resolveEventPoster } from "@/lib/poster-resolver";
 
 // Shape returned by backend GET /api/events (verified from Prisma schema + eventService)
 interface BackendCategory {
@@ -185,10 +186,10 @@ const EVENT_FAMILY_MAP: Record<
     variant: "double",
     posterUrl: "/assets/Badminton Male.png",
   },
-  "cultural-15": { eventFamily: "Swara Fiesta", stage: "audition" },
-  "cultural-3": { eventFamily: "Swara Fiesta", stage: "main" },
-  "sci-1": { eventFamily: "IdeaSpark", variant: "single" },
-  "sci-2": { eventFamily: "IdeaSpark", variant: "group" },
+  "cultural-15": { eventFamily: "Swara Fiesta", stage: "audition", posterUrl: "/assets/Swar Fiesta Audition.jpg" },
+  "cultural-3": { eventFamily: "Swara Fiesta", stage: "main", posterUrl: "/assets/Swar Fiesta Final.jpg" },
+  "sci-1": { eventFamily: "IdeaSpark", variant: "single", posterUrl: "/assets/Idea Spark.jpg" },
+  "sci-2": { eventFamily: "IdeaSpark", variant: "group", posterUrl: "/assets/Idea Spark.jpg" },
 };
 
 /**
@@ -301,7 +302,7 @@ function mapBackendEvent(e: BackendEvent): EuphoriaEvent | null {
       name: e.name || sportsConfig.name,
       category: "sports",
       description: e.description,
-      poster: e.posterUrl || sportsConfig.poster,
+      poster: resolveEventPoster(sportsConfig.poster || e.posterUrl),
       fee,
       registrationType: e.registrationType.toLowerCase() as RegistrationType,
       minTeamSize: e.minTeamSize,
@@ -341,7 +342,8 @@ function mapBackendEvent(e: BackendEvent): EuphoriaEvent | null {
 
   // Authoritative DB posterUrl takes highest priority, then familyInfo, then static
   const staticMatch = staticEvents.find((se) => se.id === e.id);
-  const resolvedPoster = e.posterUrl ?? familyInfo?.posterUrl ?? staticMatch?.poster ?? null;
+  const rawPoster = e.posterUrl ?? familyInfo?.posterUrl ?? staticMatch?.poster ?? null;
+  const resolvedPoster = resolveEventPoster(rawPoster);
   const calculatedDay = e.day || deriveDayFromDate(e.date);
 
   return {

@@ -38,6 +38,7 @@ import {
 import { RegistrationDetailModal } from "../components/RegistrationDetailModal";
 import { AdminConfirmDialog } from "../components/AdminConfirmDialog";
 import { toast } from "sonner";
+import { parsePaymentHistory, formatPaymentDateTime } from "@/lib/payment-history";
 import {
   Search,
   Download,
@@ -800,6 +801,11 @@ export function AdminRegistrationsTab({
                           )}
                         </div>
                       )}
+                      {reg.payment && (
+                        <p className="text-[10px] text-white/45">
+                          Last Attempt: {formatPaymentDateTime(parsePaymentHistory(reg.payment, reg.createdAt).lastPaymentAttempt)}
+                        </p>
+                      )}
                       <p className="text-[10px] text-white/40">
                         {new Date(reg.createdAt).toLocaleDateString("en-IN", {
                           day: "numeric",
@@ -995,6 +1001,11 @@ export function AdminRegistrationsTab({
                                 </span>
                               )}
                             </div>
+                          )}
+                          {reg.payment && (
+                            <p className="text-[10px] text-white/45">
+                              Last Attempt: {formatPaymentDateTime(parsePaymentHistory(reg.payment, reg.createdAt).lastPaymentAttempt)}
+                            </p>
                           )}
                         </div>
                       </TableCell>

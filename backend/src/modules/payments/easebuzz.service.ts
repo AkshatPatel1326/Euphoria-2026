@@ -271,7 +271,11 @@ export class EasebuzzService {
 
       // Ownership authorization
       const isAdmin = currentUser?.role === Role.ADMIN;
-      const isOwnerUser = Boolean(currentUser?.id && reg.userId && reg.userId === currentUser.id);
+      const isOwnerUser = Boolean(
+        currentUser?.id &&
+        ((reg.userId && reg.userId === currentUser.id) ||
+         (currentUser.email && reg.email && currentUser.email.toLowerCase() === reg.email.toLowerCase()))
+      );
       let isTokenAuthorized = false;
 
       if (paymentToken) {
@@ -284,7 +288,17 @@ export class EasebuzzService {
           );
           if (decoded) isTokenAuthorized = true;
         } catch {
-          // invalid token
+          // Check if authorized via guest lookup session for this registrant's email
+          try {
+            const decodedLookup = VerificationService.validateScopedToken(
+              paymentToken,
+              "GUEST_LOOKUP",
+              reg.email
+            );
+            if (decodedLookup) isTokenAuthorized = true;
+          } catch {
+            // invalid token
+          }
         }
       }
 
@@ -297,6 +311,9 @@ export class EasebuzzService {
 
       if (reg.status === RegistrationStatus.CONFIRMED) {
         throw new HttpError("This registration is already confirmed and paid", 400);
+      }
+      if (reg.status !== RegistrationStatus.PENDING) {
+        throw new HttpError(`Registration is ${reg.status.toLowerCase()} and cannot be paid`, 400);
       }
 
       // Backend authoritative amount (e.g. ₹49 for Standup Comedy with Festival Pass, or full fee)
@@ -323,7 +340,11 @@ export class EasebuzzService {
 
       // Ownership authorization
       const isAdmin = currentUser?.role === Role.ADMIN;
-      const isOwnerUser = Boolean(currentUser?.id && purchase.userId && purchase.userId === currentUser.id);
+      const isOwnerUser = Boolean(
+        currentUser?.id &&
+        ((purchase.userId && purchase.userId === currentUser.id) ||
+         (currentUser.email && purchase.email && currentUser.email.toLowerCase() === purchase.email.toLowerCase()))
+      );
       let isTokenAuthorized = false;
 
       if (paymentToken) {
@@ -336,7 +357,17 @@ export class EasebuzzService {
           );
           if (decoded) isTokenAuthorized = true;
         } catch {
-          // invalid token
+          // Check if authorized via guest lookup session for this purchaser's email
+          try {
+            const decodedLookup = VerificationService.validateScopedToken(
+              paymentToken,
+              "GUEST_LOOKUP",
+              purchase.email
+            );
+            if (decodedLookup) isTokenAuthorized = true;
+          } catch {
+            // invalid token
+          }
         }
       }
 
@@ -349,6 +380,9 @@ export class EasebuzzService {
 
       if (purchase.status === RegistrationStatus.CONFIRMED) {
         throw new HttpError("This pass purchase is already confirmed and paid", 400);
+      }
+      if (purchase.status !== RegistrationStatus.PENDING) {
+        throw new HttpError(`Pass purchase is ${purchase.status.toLowerCase()} and cannot be paid`, 400);
       }
 
       amount = (purchase.pass.price || 0) * purchase.quantity;
@@ -433,12 +467,79 @@ export class EasebuzzService {
     // ─────────────────────────────────────────────────────────
     // 4. Unique Relationship Retry Safety
     // ─────────────────────────────────────────────────────────
+    if (existingPayment?.status === PaymentStatus.SUCCESS) {
+      throw new HttpError("This record has already been paid for.", 400);
+    }
+
     // Update or create the singular linked Payment record in place without violating unique constraints
     await prisma.$transaction(async (tx) => {
       if (existingPayment) {
-        const priorHistory = Array.isArray(existingPayment.gatewayResponse?.history)
-          ? existingPayment.gatewayResponse.history
-          : existingPayment.gatewayResponse ? [existingPayment.gatewayResponse] : [];
+        const existingGResp = (existingPayment.gatewayResponse as any) || {};
+        const priorHistory: any[] = Array.isArray(existingGResp.history)
+          ? [...existingGResp.history]
+          : [];
+
+        // Archive the existingPayment attempt if it is not already in priorHistory
+        const prevTxnid = existingPayment.transactionId;
+        const isAlreadyArchived =
+          prevTxnid &&
+          priorHistory.some(
+            (h: any) => h.txnid === prevTxnid || h.transactionId === prevTxnid
+          );
+
+        if (prevTxnid && !isAlreadyArchived) {
+          const prevInitiatedAt =
+            existingGResp.currentAttempt?.initiatedAt ||
+            existingPayment.createdAt?.toISOString() ||
+            new Date().toISOString();
+
+          const prevCompletedAt = existingPayment.paidAt
+            ? existingPayment.paidAt.toISOString()
+            : existingPayment.status !== PaymentStatus.PENDING
+            ? existingPayment.updatedAt?.toISOString() || new Date().toISOString()
+            : null;
+
+          priorHistory.push({
+            attemptNumber: priorHistory.length + 1,
+            transactionId: prevTxnid,
+            txnid: prevTxnid,
+            gatewayReference:
+              existingPayment.gatewayReference || existingGResp.easepayid || null,
+            easepayid:
+              existingPayment.gatewayReference || existingGResp.easepayid || null,
+            amount: existingPayment.amount,
+            currency: existingPayment.currency || "INR",
+            status: existingPayment.status,
+            method:
+              existingPayment.method ||
+              existingGResp.mode ||
+              existingGResp.card_type ||
+              null,
+            initiatedAt: prevInitiatedAt,
+            completedAt: prevCompletedAt,
+            error:
+              existingGResp.error_Message ||
+              existingGResp.error ||
+              (existingPayment.status === PaymentStatus.CANCELLED
+                ? "User cancelled transaction"
+                : null),
+            error_Message:
+              existingGResp.error_Message ||
+              existingGResp.error ||
+              (existingPayment.status === PaymentStatus.CANCELLED
+                ? "User cancelled transaction"
+                : null),
+          });
+        }
+
+        const newAttemptData = {
+          attemptNumber: priorHistory.length + 1,
+          initiatedAt: new Date().toISOString(),
+          txnid,
+          transactionId: txnid,
+          amount,
+          status: PaymentStatus.PENDING,
+        };
 
         await tx.payment.update({
           where: { id: existingPayment.id },
@@ -447,13 +548,24 @@ export class EasebuzzService {
             status: PaymentStatus.PENDING,
             transactionId: txnid,
             gatewayReference: null,
+            method: null,
+            paidAt: null,
             gatewayResponse: {
-              currentAttempt: { initiatedAt: new Date().toISOString(), txnid },
+              currentAttempt: newAttemptData,
               history: priorHistory,
             },
           },
         });
       } else {
+        const initialAttemptData = {
+          attemptNumber: 1,
+          initiatedAt: new Date().toISOString(),
+          txnid,
+          transactionId: txnid,
+          amount,
+          status: PaymentStatus.PENDING,
+        };
+
         if (targetType === "REGISTRATION") {
           await tx.payment.create({
             data: {
@@ -463,7 +575,8 @@ export class EasebuzzService {
               status: PaymentStatus.PENDING,
               transactionId: txnid,
               gatewayResponse: {
-                currentAttempt: { initiatedAt: new Date().toISOString(), txnid },
+                currentAttempt: initialAttemptData,
+                history: [],
               },
             },
           });
@@ -476,7 +589,8 @@ export class EasebuzzService {
               status: PaymentStatus.PENDING,
               transactionId: txnid,
               gatewayResponse: {
-                currentAttempt: { initiatedAt: new Date().toISOString(), txnid },
+                currentAttempt: initialAttemptData,
+                history: [],
               },
             },
           });
@@ -709,6 +823,25 @@ export class EasebuzzService {
       const confirmedGatewayReference = easepayid || s2sVerification.easepayid;
 
       await prisma.$transaction(async (tx) => {
+        const priorHistory = Array.isArray((payment.gatewayResponse as any)?.history)
+          ? (payment.gatewayResponse as any).history
+          : [];
+
+        const currentAttemptData = {
+          attemptNumber: priorHistory.length + 1,
+          initiatedAt:
+            (payment.gatewayResponse as any)?.currentAttempt?.initiatedAt ||
+            payment.createdAt.toISOString(),
+          completedAt: new Date().toISOString(),
+          txnid,
+          transactionId: txnid,
+          gatewayReference: confirmedGatewayReference,
+          easepayid: confirmedGatewayReference,
+          amount: payment.amount,
+          status: PaymentStatus.SUCCESS,
+          method: mode,
+        };
+
         await tx.payment.update({
           where: { id: payment.id },
           data: {
@@ -716,7 +849,11 @@ export class EasebuzzService {
             gatewayReference: confirmedGatewayReference,
             method: mode,
             paidAt: new Date(),
-            gatewayResponse: body,
+            gatewayResponse: {
+              ...body,
+              currentAttempt: currentAttemptData,
+              history: priorHistory,
+            },
           },
         });
 
@@ -812,13 +949,44 @@ export class EasebuzzService {
       };
     } else {
       const finalPaymentStatus = isCancelled ? PaymentStatus.CANCELLED : PaymentStatus.FAILED;
+      const priorHistory = Array.isArray((payment.gatewayResponse as any)?.history)
+        ? (payment.gatewayResponse as any).history
+        : [];
+
+      const currentAttemptData = {
+        attemptNumber: priorHistory.length + 1,
+        initiatedAt:
+          (payment.gatewayResponse as any)?.currentAttempt?.initiatedAt ||
+          payment.createdAt.toISOString(),
+        completedAt: new Date().toISOString(),
+        txnid,
+        transactionId: txnid,
+        gatewayReference: easepayid || null,
+        easepayid: easepayid || null,
+        amount: payment.amount,
+        status: finalPaymentStatus,
+        method: mode || body.mode || body.card_type || null,
+        error:
+          body.error_Message ||
+          body.error ||
+          (isCancelled ? "User cancelled transaction" : "Transaction failed"),
+        error_Message:
+          body.error_Message ||
+          body.error ||
+          (isCancelled ? "User cancelled transaction" : "Transaction failed"),
+      };
 
       await prisma.payment.update({
         where: { id: payment.id },
         data: {
           status: finalPaymentStatus,
-          gatewayReference: easepayid,
-          gatewayResponse: body,
+          gatewayReference: easepayid || null,
+          method: mode || body.mode || body.card_type || null,
+          gatewayResponse: {
+            ...body,
+            currentAttempt: currentAttemptData,
+            history: priorHistory,
+          },
         },
       });
 

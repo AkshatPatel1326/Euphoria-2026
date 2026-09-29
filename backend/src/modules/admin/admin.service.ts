@@ -531,19 +531,8 @@ export class AdminService {
     }
 
     return await prisma.$transaction(async (tx) => {
-      if (
-        newStatus === RegistrationStatus.CONFIRMED &&
-        purchase.payment &&
-        purchase.payment.status !== PaymentStatus.SUCCESS
-      ) {
-        await tx.payment.update({
-          where: { id: purchase.payment.id },
-          data: {
-            status: PaymentStatus.SUCCESS,
-            paidAt: new Date(),
-          },
-        });
-      }
+      // Payment history remains an immutable record of actual payment attempts.
+      // Admin manual status action only modifies the pass order status.
 
       const updated = await tx.passPurchase.update({
         where: { id },

@@ -334,12 +334,6 @@ export function PastNights() {
                   )}
                 </motion.div>
               </AnimatePresence>
-
-              {/* Corner framing brackets */}
-              <div className="absolute top-3 left-3 w-4 h-4 border-l border-t border-white/15 pointer-events-none" />
-              <div className="absolute top-3 right-3 w-4 h-4 border-r border-t border-white/15 pointer-events-none" />
-              <div className="absolute bottom-3 left-3 w-4 h-4 border-l border-b border-white/15 pointer-events-none" />
-              <div className="absolute bottom-3 right-3 w-4 h-4 border-r border-b border-white/15 pointer-events-none" />
             </div>
           </div>
         </motion.div>

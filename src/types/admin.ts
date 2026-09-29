@@ -87,8 +87,10 @@ export interface AdminPayment {
   status: PaymentStatus;
   transactionId?: string | null;
   gatewayReference?: string | null;
+  gatewayResponse?: any;
   paidAt?: string | null;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface AdminRegistration {

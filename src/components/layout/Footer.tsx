@@ -291,21 +291,21 @@ export function Footer() {
                   </span>
                   <div className="space-y-1 text-white/80">
                     <p className="flex flex-wrap items-center gap-1.5">
-                      <span>Mayank Tanwar:</span>
-                      <a
-                        href="tel:7014125717"
-                        className="text-white hover:text-euphoria-aqua transition-colors font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-euphoria-aqua/50 rounded"
-                      >
-                        7014125717
-                      </a>
-                    </p>
-                    <p className="flex flex-wrap items-center gap-1.5">
-                      <span>Krishna Goyal:</span>
+                      <span>Mr. Krishna Goyal:</span>
                       <a
                         href="tel:7049019960"
                         className="text-white hover:text-euphoria-aqua transition-colors font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-euphoria-aqua/50 rounded"
                       >
                         7049019960
+                      </a>
+                    </p>
+                    <p className="flex flex-wrap items-center gap-1.5">
+                      <span>Ms. Era Jain:</span>
+                      <a
+                        href="tel:8887901832"
+                        className="text-white hover:text-euphoria-aqua transition-colors font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-euphoria-aqua/50 rounded"
+                      >
+                        8887901832
                       </a>
                     </p>
                   </div>
@@ -317,16 +317,7 @@ export function Footer() {
                   </span>
                   <div className="space-y-1 text-white/80">
                     <p className="flex flex-wrap items-center gap-1.5">
-                      <span>Sanket Jain:</span>
-                      <a
-                        href="tel:9977370767"
-                        className="text-white hover:text-euphoria-gold transition-colors font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-euphoria-gold/50 rounded"
-                      >
-                        9977370767
-                      </a>
-                    </p>
-                    <p className="flex flex-wrap items-center gap-1.5">
-                      <span>Ragvendra Dubey:</span>
+                      <span>Dr. Ragvendra Dubey:</span>
                       <a
                         href="tel:9893422022"
                         className="text-white hover:text-euphoria-gold transition-colors font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-euphoria-gold/50 rounded"
@@ -334,7 +325,31 @@ export function Footer() {
                         9893422022
                       </a>
                     </p>
+                    <p className="flex flex-wrap items-center gap-1.5">
+                      <span>Prof. Sanket Jain:</span>
+                      <a
+                        href="tel:9977370767"
+                        className="text-white hover:text-euphoria-gold transition-colors font-medium focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-euphoria-gold/50 rounded"
+                      >
+                        9977370767
+                      </a>
+                    </p>
                   </div>
+                </div>
+
+                <div className="pt-1.5 border-t border-white/[0.08] space-y-1 text-white/70">
+                  <a
+                    href="mailto:sage.euphoria@sageuniversity.in"
+                    className="block hover:text-euphoria-aqua transition-colors font-medium break-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-euphoria-aqua/50 rounded"
+                  >
+                    sage.euphoria@sageuniversity.in
+                  </a>
+                  <a
+                    href="mailto:sponsorship@sageuniversity.in"
+                    className="block hover:text-euphoria-gold transition-colors font-medium break-all focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-euphoria-gold/50 rounded"
+                  >
+                    sponsorship@sageuniversity.in
+                  </a>
                 </div>
               </div>
             </div>

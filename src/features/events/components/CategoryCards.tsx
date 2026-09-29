@@ -108,14 +108,6 @@ function CategoryVisual({
               style={{ borderColor: meta.color }}
             />
             <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-40 h-px bg-gradient-to-r from-transparent via-white/10 to-transparent rotate-45" />
-            <div
-              className="absolute bottom-4 left-4 w-12 h-12 border-l-2 border-b-2 opacity-10 rounded-bl-lg"
-              style={{ borderColor: meta.color }}
-            />
-            <div
-              className="absolute top-4 right-4 w-12 h-12 border-r-2 border-t-2 opacity-10 rounded-tr-lg"
-              style={{ borderColor: meta.color }}
-            />
           </div>
         )}
 

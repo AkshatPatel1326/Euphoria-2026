@@ -16,6 +16,7 @@ import {
   CreditCard,
   Hash,
   ExternalLink,
+  AlertCircle,
 } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
@@ -104,6 +105,9 @@ export default function MyRegistrations() {
   const [registrations, setRegistrations] = useState<GuestRegistration[]>([]);
   const [passPurchases, setPassPurchases] = useState<GuestPassPurchase[]>([]);
   const [activeTab, setActiveTab] = useState<"events" | "passes">("events");
+
+  const [resumingId, setResumingId] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   // Reset scroll position to top when route loads
   useEffect(() => {
@@ -208,6 +212,66 @@ export default function MyRegistrations() {
     setPassPurchases([]);
     setError(null);
     setDebugOtp(null);
+    setActionError(null);
+    setResumingId(null);
+  };
+
+  const handleResumePayment = async (targetId: string, type: "REGISTRATION" | "PASS") => {
+    if (!token) {
+      setActionError("Session expired. Please request a new verification code.");
+      return;
+    }
+    if (resumingId) return; // Prevent double clicks / concurrency
+
+    setResumingId(targetId);
+    setActionError(null);
+
+    try {
+      const payload =
+        type === "REGISTRATION"
+          ? { registrationId: targetId, paymentToken: token }
+          : { passPurchaseId: targetId, paymentToken: token };
+
+      const res = await apiPost<{
+        status: string;
+        data: {
+          mode: "EASEBUZZ" | "SIMULATION";
+          paymentUrl?: string;
+          txnid?: string;
+          registrationStatus?: string;
+          passPurchaseStatus?: string;
+        };
+      }>("/payments/easebuzz/initiate", payload);
+
+      if (res.data.mode === "EASEBUZZ" && res.data.paymentUrl) {
+        window.location.href = res.data.paymentUrl;
+        return;
+      }
+
+      // If in dev simulation mode, reload user tickets to show confirmed status
+      if (res.data.mode === "SIMULATION") {
+        const lookupRes = await apiGet<{
+          status: string;
+          data: {
+            registrations: GuestRegistration[];
+            passPurchases: GuestPassPurchase[];
+          };
+        }>(
+          `/registrations/guest-lookup?token=${encodeURIComponent(token)}&email=${encodeURIComponent(
+            email.trim()
+          )}`
+        );
+
+        setRegistrations(lookupRes.data.registrations || []);
+        setPassPurchases(lookupRes.data.passPurchases || []);
+      }
+    } catch (err) {
+      setActionError(
+        err instanceof Error ? err.message : "Failed to resume payment. Please try again."
+      );
+    } finally {
+      setResumingId(null);
+    }
   };
 
   return (
@@ -467,6 +531,23 @@ export default function MyRegistrations() {
                 </button>
               </div>
 
+              {/* Action Error Alert */}
+              {actionError && (
+                <div className="p-3.5 rounded-xl bg-red-500/10 border border-red-500/25 text-red-400 text-xs flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <AlertCircle className="size-4 shrink-0" />
+                    <span>{actionError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setActionError(null)}
+                    className="text-white/40 hover:text-white text-xs underline shrink-0 cursor-pointer"
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              )}
+
               {/* TAB 1: Event Registrations */}
               {activeTab === "events" && (
                 <div className="space-y-4">
@@ -579,6 +660,34 @@ export default function MyRegistrations() {
                                 {reg.team.members.map((m) => m.fullName).join(", ")}
                               </div>
                             )}
+                          </div>
+                        )}
+
+                        {/* Resume Payment Action for Pending Registration */}
+                        {reg.status === "PENDING" && reg.payment?.status !== "SUCCESS" && (
+                          <div className="pt-3 border-t border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <span className="text-xs text-amber-400/90 flex items-center gap-1.5 font-medium">
+                              <Clock className="size-3.5 text-amber-400" />
+                              Payment pending completion
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleResumePayment(reg.id, "REGISTRATION")}
+                              disabled={Boolean(resumingId)}
+                              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider bg-gradient-to-r from-euphoria-aqua to-euphoria-purple text-white shadow-lg shadow-euphoria-aqua/10 hover:shadow-euphoria-aqua/20 hover:scale-[1.02] active:scale-[0.98] transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                            >
+                              {resumingId === reg.id ? (
+                                <>
+                                  <Loader2 className="size-3.5 animate-spin" />
+                                  Initiating Payment...
+                                </>
+                              ) : (
+                                <>
+                                  <CreditCard className="size-3.5" />
+                                  Resume Payment
+                                </>
+                              )}
+                            </button>
                           </div>
                         )}
                       </div>
@@ -710,6 +819,34 @@ export default function MyRegistrations() {
                                 );
                               })}
                             </div>
+                          </div>
+                        )}
+
+                        {/* Resume Payment Action for Pending Pass */}
+                        {purchase.status === "PENDING" && purchase.payment?.status !== "SUCCESS" && (
+                          <div className="pt-3 border-t border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <span className="text-xs text-amber-400/90 flex items-center gap-1.5 font-medium">
+                              <Clock className="size-3.5 text-amber-400" />
+                              Pass payment pending completion
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleResumePayment(purchase.id, "PASS")}
+                              disabled={Boolean(resumingId)}
+                              className="inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-bold uppercase tracking-wider bg-gradient-to-r from-euphoria-gold to-amber-500 text-black shadow-lg shadow-amber-500/10 hover:shadow-amber-500/20 hover:scale-[1.02] active:scale-[0.98] transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer font-bold"
+                            >
+                              {resumingId === purchase.id ? (
+                                <>
+                                  <Loader2 className="size-3.5 animate-spin" />
+                                  Initiating Payment...
+                                </>
+                              ) : (
+                                <>
+                                  <CreditCard className="size-3.5" />
+                                  Resume Payment
+                                </>
+                              )}
+                            </button>
                           </div>
                         )}
                       </div>

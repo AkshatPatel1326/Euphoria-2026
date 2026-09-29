@@ -79,7 +79,9 @@ export class PaymentSimulationService {
     // Caller must be an authenticated Admin, the authenticated owner, OR provide a valid scoped paymentToken
     const isAdmin = currentUser?.role === Role.ADMIN;
     const isOwnerUser = Boolean(
-      currentUser?.id && registration.userId && registration.userId === currentUser.id
+      currentUser?.id &&
+      ((registration.userId && registration.userId === currentUser.id) ||
+       (currentUser.email && registration.email && currentUser.email.toLowerCase() === registration.email.toLowerCase()))
     );
 
     let isTokenAuthorized = false;
@@ -97,7 +99,18 @@ export class PaymentSimulationService {
           isTokenAuthorized = true;
         }
       } catch {
-        // Invalid or expired payment token
+        try {
+          const decodedLookup = VerificationService.validateScopedToken(
+            paymentToken,
+            "GUEST_LOOKUP",
+            registration.email
+          );
+          if (decodedLookup) {
+            isTokenAuthorized = true;
+          }
+        } catch {
+          // Invalid or expired payment token
+        }
       }
     }
 
@@ -113,6 +126,9 @@ export class PaymentSimulationService {
         "This registration is already confirmed and paid",
         400
       );
+    }
+    if (registration.status !== RegistrationStatus.PENDING) {
+      throw new HttpError(`Registration is ${registration.status.toLowerCase()} and cannot be paid`, 400);
     }
 
     if (registration.event.fee <= 0) {
@@ -137,6 +153,49 @@ export class PaymentSimulationService {
         // Upsert payment record to SUCCESS
         let payment;
         if (registration.payment) {
+          const prevPayment = registration.payment;
+          const prevGResp = (prevPayment.gatewayResponse as any) || {};
+          const priorHistory = Array.isArray(prevGResp.history)
+            ? [...prevGResp.history]
+            : [];
+
+          const prevTxn = prevPayment.transactionId;
+          if (
+            prevTxn &&
+            !priorHistory.some(
+              (h: any) => h.txnid === prevTxn || h.transactionId === prevTxn
+            )
+          ) {
+            priorHistory.push({
+              attemptNumber: priorHistory.length + 1,
+              transactionId: prevTxn,
+              txnid: prevTxn,
+              gatewayReference: prevPayment.gatewayReference,
+              amount: prevPayment.amount,
+              status: prevPayment.status,
+              method: prevPayment.method,
+              initiatedAt:
+                prevGResp.currentAttempt?.initiatedAt ||
+                prevPayment.createdAt?.toISOString() ||
+                new Date().toISOString(),
+              completedAt:
+                prevPayment.paidAt?.toISOString() ||
+                prevPayment.updatedAt?.toISOString() ||
+                new Date().toISOString(),
+              error: prevGResp.reason || prevGResp.error_Message || null,
+            });
+          }
+
+          const currentAttemptData = {
+            attemptNumber: priorHistory.length + 1,
+            initiatedAt: new Date().toISOString(),
+            completedAt: new Date().toISOString(),
+            txnid: simTxnId,
+            transactionId: simTxnId,
+            amount: prevPayment.amount,
+            status: PaymentStatus.SUCCESS,
+          };
+
           payment = await tx.payment.update({
             where: { id: registration.payment.id },
             data: {
@@ -149,6 +208,8 @@ export class PaymentSimulationService {
                 environment: process.env.NODE_ENV || "development",
                 note: "Development / test payment simulation",
                 timestamp: new Date().toISOString(),
+                currentAttempt: currentAttemptData,
+                history: priorHistory,
               },
               paidAt: new Date(),
             },
@@ -222,6 +283,50 @@ export class PaymentSimulationService {
         // Simulate payment failure
         let payment;
         if (registration.payment) {
+          const prevPayment = registration.payment;
+          const prevGResp = (prevPayment.gatewayResponse as any) || {};
+          const priorHistory = Array.isArray(prevGResp.history)
+            ? [...prevGResp.history]
+            : [];
+
+          const prevTxn = prevPayment.transactionId;
+          if (
+            prevTxn &&
+            !priorHistory.some(
+              (h: any) => h.txnid === prevTxn || h.transactionId === prevTxn
+            )
+          ) {
+            priorHistory.push({
+              attemptNumber: priorHistory.length + 1,
+              transactionId: prevTxn,
+              txnid: prevTxn,
+              gatewayReference: prevPayment.gatewayReference,
+              amount: prevPayment.amount,
+              status: prevPayment.status,
+              method: prevPayment.method,
+              initiatedAt:
+                prevGResp.currentAttempt?.initiatedAt ||
+                prevPayment.createdAt?.toISOString() ||
+                new Date().toISOString(),
+              completedAt:
+                prevPayment.paidAt?.toISOString() ||
+                prevPayment.updatedAt?.toISOString() ||
+                new Date().toISOString(),
+              error: prevGResp.reason || prevGResp.error_Message || null,
+            });
+          }
+
+          const currentAttemptData = {
+            attemptNumber: priorHistory.length + 1,
+            initiatedAt: new Date().toISOString(),
+            completedAt: new Date().toISOString(),
+            txnid: simTxnId,
+            transactionId: simTxnId,
+            amount: prevPayment.amount,
+            status: PaymentStatus.FAILED,
+            error: "Simulated payment failure (dev test mode)",
+          };
+
           payment = await tx.payment.update({
             where: { id: registration.payment.id },
             data: {
@@ -235,6 +340,8 @@ export class PaymentSimulationService {
                 status: "failed",
                 reason: "Simulated payment failure (dev test mode)",
                 timestamp: new Date().toISOString(),
+                currentAttempt: currentAttemptData,
+                history: priorHistory,
               },
             },
           });
@@ -254,6 +361,16 @@ export class PaymentSimulationService {
                 status: "failed",
                 reason: "Simulated payment failure (dev test mode)",
                 timestamp: new Date().toISOString(),
+                currentAttempt: {
+                  attemptNumber: 1,
+                  initiatedAt: new Date().toISOString(),
+                  completedAt: new Date().toISOString(),
+                  txnid: simTxnId,
+                  amount: registration.event.fee,
+                  status: PaymentStatus.FAILED,
+                  error: "Simulated payment failure (dev test mode)",
+                },
+                history: [],
               },
             },
           });
@@ -345,7 +462,9 @@ export class PaymentSimulationService {
     // Ownership check
     const isAdmin = currentUser?.role === Role.ADMIN;
     const isOwnerUser = Boolean(
-      currentUser?.id && purchase.userId && purchase.userId === currentUser.id
+      currentUser?.id &&
+      ((purchase.userId && purchase.userId === currentUser.id) ||
+       (currentUser.email && purchase.email && currentUser.email.toLowerCase() === purchase.email.toLowerCase()))
     );
 
     let isTokenAuthorized = false;
@@ -363,7 +482,18 @@ export class PaymentSimulationService {
           isTokenAuthorized = true;
         }
       } catch {
-        // Invalid payment token
+        try {
+          const decodedLookup = VerificationService.validateScopedToken(
+            paymentToken,
+            "GUEST_LOOKUP",
+            purchase.email
+          );
+          if (decodedLookup) {
+            isTokenAuthorized = true;
+          }
+        } catch {
+          // Invalid payment token
+        }
       }
     }
 
@@ -376,6 +506,9 @@ export class PaymentSimulationService {
 
     if (purchase.status === RegistrationStatus.CONFIRMED) {
       throw new HttpError("This pass purchase is already confirmed and paid", 400);
+    }
+    if (purchase.status !== RegistrationStatus.PENDING) {
+      throw new HttpError(`Pass purchase is ${purchase.status.toLowerCase()} and cannot be paid`, 400);
     }
 
     const paymentMethod = normalizePaymentMethod(input.method) || PaymentMethod.UPI;
@@ -392,6 +525,48 @@ export class PaymentSimulationService {
 
       if (isSuccess) {
         if (paymentRecord) {
+          const prevGResp = (paymentRecord.gatewayResponse as any) || {};
+          const priorHistory = Array.isArray(prevGResp.history)
+            ? [...prevGResp.history]
+            : [];
+
+          const prevTxn = paymentRecord.transactionId;
+          if (
+            prevTxn &&
+            !priorHistory.some(
+              (h: any) => h.txnid === prevTxn || h.transactionId === prevTxn
+            )
+          ) {
+            priorHistory.push({
+              attemptNumber: priorHistory.length + 1,
+              transactionId: prevTxn,
+              txnid: prevTxn,
+              gatewayReference: paymentRecord.gatewayReference,
+              amount: paymentRecord.amount,
+              status: paymentRecord.status,
+              method: paymentRecord.method,
+              initiatedAt:
+                prevGResp.currentAttempt?.initiatedAt ||
+                paymentRecord.createdAt?.toISOString() ||
+                new Date().toISOString(),
+              completedAt:
+                paymentRecord.paidAt?.toISOString() ||
+                paymentRecord.updatedAt?.toISOString() ||
+                new Date().toISOString(),
+              error: prevGResp.reason || prevGResp.error_Message || null,
+            });
+          }
+
+          const currentAttemptData = {
+            attemptNumber: priorHistory.length + 1,
+            initiatedAt: new Date().toISOString(),
+            completedAt: new Date().toISOString(),
+            txnid: simTxnId,
+            transactionId: simTxnId,
+            amount: paymentRecord.amount,
+            status: PaymentStatus.SUCCESS,
+          };
+
           paymentRecord = await tx.payment.update({
             where: { id: paymentRecord.id },
             data: {
@@ -399,6 +574,12 @@ export class PaymentSimulationService {
               method: paymentMethod,
               transactionId: simTxnId,
               gatewayReference: simRef,
+              gatewayResponse: {
+                simulated: true,
+                environment: process.env.NODE_ENV || "development",
+                currentAttempt: currentAttemptData,
+                history: priorHistory,
+              },
               paidAt: new Date(),
             },
           });
@@ -412,6 +593,19 @@ export class PaymentSimulationService {
               method: paymentMethod,
               transactionId: simTxnId,
               gatewayReference: simRef,
+              gatewayResponse: {
+                simulated: true,
+                environment: process.env.NODE_ENV || "development",
+                currentAttempt: {
+                  attemptNumber: 1,
+                  initiatedAt: new Date().toISOString(),
+                  completedAt: new Date().toISOString(),
+                  txnid: simTxnId,
+                  amount: (purchase.pass.price || 0) * purchase.quantity,
+                  status: PaymentStatus.SUCCESS,
+                },
+                history: [],
+              },
               paidAt: new Date(),
             },
           });
@@ -434,6 +628,49 @@ export class PaymentSimulationService {
         };
       } else {
         if (paymentRecord) {
+          const prevGResp = (paymentRecord.gatewayResponse as any) || {};
+          const priorHistory = Array.isArray(prevGResp.history)
+            ? [...prevGResp.history]
+            : [];
+
+          const prevTxn = paymentRecord.transactionId;
+          if (
+            prevTxn &&
+            !priorHistory.some(
+              (h: any) => h.txnid === prevTxn || h.transactionId === prevTxn
+            )
+          ) {
+            priorHistory.push({
+              attemptNumber: priorHistory.length + 1,
+              transactionId: prevTxn,
+              txnid: prevTxn,
+              gatewayReference: paymentRecord.gatewayReference,
+              amount: paymentRecord.amount,
+              status: paymentRecord.status,
+              method: paymentRecord.method,
+              initiatedAt:
+                prevGResp.currentAttempt?.initiatedAt ||
+                paymentRecord.createdAt?.toISOString() ||
+                new Date().toISOString(),
+              completedAt:
+                paymentRecord.paidAt?.toISOString() ||
+                paymentRecord.updatedAt?.toISOString() ||
+                new Date().toISOString(),
+              error: prevGResp.reason || prevGResp.error_Message || null,
+            });
+          }
+
+          const currentAttemptData = {
+            attemptNumber: priorHistory.length + 1,
+            initiatedAt: new Date().toISOString(),
+            completedAt: new Date().toISOString(),
+            txnid: simTxnId,
+            transactionId: simTxnId,
+            amount: paymentRecord.amount,
+            status: PaymentStatus.FAILED,
+            error: "Simulated payment failure (dev test mode)",
+          };
+
           paymentRecord = await tx.payment.update({
             where: { id: paymentRecord.id },
             data: {
@@ -441,6 +678,12 @@ export class PaymentSimulationService {
               method: paymentMethod,
               transactionId: simTxnId,
               gatewayReference: simRef,
+              gatewayResponse: {
+                simulated: true,
+                environment: process.env.NODE_ENV || "development",
+                currentAttempt: currentAttemptData,
+                history: priorHistory,
+              },
             },
           });
         }
