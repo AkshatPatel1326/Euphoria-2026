@@ -20,6 +20,19 @@ const DEFAULT_POSTER = `${BASE_URL}/assets/Sage_euphoria_logp.png`;
 const DEFAULT_DESCRIPTION =
   "SAGE Euphoria 2026 — SAGE University's flagship annual festival of culture, innovation, and sport.";
 
+const GTM_HEAD_SNIPPET = `<!-- Google Tag Manager -->
+<script>(function(w,d,s,l,i){w[l]=w[l]||[];w[l].push({'gtm.start':
+new Date().getTime(),event:'gtm.js'});var f=d.getElementsByTagName(s)[0],
+j=d.createElement(s),dl=l!='dataLayer'?'&l='+l:'';j.async=true;j.src=
+'https://www.googletagmanager.com/gtm.js?id='+i+dl;f.parentNode.insertBefore(j,f);
+})(window,document,'script','dataLayer','GTM-NN33DQT');</script>
+<!-- End Google Tag Manager -->`;
+
+const GTM_BODY_SNIPPET = `<!-- Google Tag Manager (noscript) -->
+<noscript><iframe src="https://www.googletagmanager.com/ns.html?id=GTM-NN33DQT"
+height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
+<!-- End Google Tag Manager (noscript) -->`;
+
 /**
  * Escapes characters for safe inclusion in HTML attribute content and tags.
  */
@@ -199,6 +212,16 @@ export async function generateEventMeta() {
     let baseHtml = templateHtml
       .replace(/<title>[\s\S]*?<\/title>\s*/i, "")
       .replace(/<meta\s+name=["']description["'][\s\S]*?\/?>\s*/i, "");
+
+    // Inject GTM head snippet as high as possible inside <head> if not already present
+    if (!baseHtml.includes("GTM-NN33DQT")) {
+      baseHtml = baseHtml.replace(/<head(\s*[^>]*)>/i, `<head$1>\n  ${GTM_HEAD_SNIPPET}`);
+    }
+
+    // Inject GTM noscript snippet immediately after opening <body> if not already present
+    if (!baseHtml.includes("https://www.googletagmanager.com/ns.html?id=GTM-NN33DQT")) {
+      baseHtml = baseHtml.replace(/<body(\s*[^>]*)>/i, `<body$1>\n  ${GTM_BODY_SNIPPET}`);
+    }
 
     const injectedHtml = baseHtml.replace("</head>", `${metaBlock}\n</head>`);
 
