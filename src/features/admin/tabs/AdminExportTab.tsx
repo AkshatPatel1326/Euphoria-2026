@@ -8,6 +8,7 @@ import type {
   AdminRegistration,
   AdminPassPurchase,
 } from "@/types/admin";
+import { generatePassPurchasesCsv } from "@/lib/pass-csv-export";
 import { toast } from "sonner";
 import {
   Download,
@@ -55,70 +56,8 @@ export function AdminExportTab({ stats }: AdminExportTabProps) {
         return;
       }
 
-      const headers = [
-        "Order ID",
-        "Buyer Full Name",
-        "Email",
-        "Phone",
-        "Participant Category",
-        "College Name",
-        "Institute",
-        "Year",
-        "Semester",
-        "Pass Name",
-        "Quantity",
-        "Pass Holders",
-        "Order Status",
-        "Payment Status",
-        "Amount (INR)",
-        "Transaction ID",
-        "Order Date",
-      ];
+      const { csvContent, totalPassesCount } = generatePassPurchasesCsv(data);
 
-      const escapeCSV = (val: unknown) => {
-        if (val === null || val === undefined) return '""';
-        const str = String(val).replace(/"/g, '""');
-        return `"${str}"`;
-      };
-
-      const rows = data.map((p) => {
-        const passHoldersStr =
-          p.holders && p.holders.length > 0
-            ? (p.holders.some((h) => h.holderIndex === 1)
-                ? p.holders
-                : [
-                    { holderIndex: 1, fullName: p.fullName, email: p.email, phone: p.phone },
-                    ...p.holders,
-                  ]
-              )
-                .map((h, i) => `${h.holderIndex || i + 1}. ${h.fullName} (${h.email}, ${h.phone})`)
-                .join("; ")
-            : p.quantity > 1
-            ? `1. ${p.fullName} (${p.email}, ${p.phone})`
-            : "";
-
-        return [
-          escapeCSV(p.passNumber),
-          escapeCSV(p.fullName),
-          escapeCSV(p.email),
-          escapeCSV(p.phone),
-          escapeCSV(p.participantCategory),
-          escapeCSV(p.collegeName || ""),
-          escapeCSV(p.institute || ""),
-          escapeCSV(p.year || ""),
-          escapeCSV(p.semester || ""),
-          escapeCSV(p.pass?.name || ""),
-          escapeCSV(p.quantity),
-          escapeCSV(passHoldersStr),
-          escapeCSV(p.status),
-          escapeCSV(p.payment?.status || "UNPAID"),
-          escapeCSV(p.payment?.amount ?? ((p.pass?.price || 0) * p.quantity)),
-          escapeCSV(p.payment?.transactionId || ""),
-          escapeCSV(new Date(p.createdAt).toISOString()),
-        ];
-      });
-
-      const csvContent = "\uFEFF" + [headers.join(","), ...rows.map((r) => r.join(","))].join("\r\n");
       const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
@@ -132,9 +71,14 @@ export function AdminExportTab({ stats }: AdminExportTabProps) {
       document.body.removeChild(link);
       URL.revokeObjectURL(url);
 
-      toast.success(`Exported ${data.length} pass orders to CSV`);
-    } catch (err: any) {
-      toast.error(err.message || "Failed to export pass orders");
+      toast.success(
+        `Exported ${totalPassesCount} individual pass recipient record${
+          totalPassesCount === 1 ? "" : "s"
+        } across ${data.length} order${data.length === 1 ? "" : "s"} to CSV`
+      );
+
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to export pass orders");
     } finally {
       setIsExportingPasses(false);
     }

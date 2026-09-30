@@ -46,6 +46,7 @@ import { PassPurchaseDetailModal } from "../components/PassPurchaseDetailModal";
 import { AdminConfirmDialog } from "../components/AdminConfirmDialog";
 import { toast } from "sonner";
 import { parsePaymentHistory, formatPaymentDateTime } from "@/lib/payment-history";
+import { generatePassPurchasesCsv } from "@/lib/pass-csv-export";
 import {
   Search,
   Download,
@@ -202,13 +203,16 @@ export function AdminPassesTab({
 
   // Summary Metrics from real data
   const totalOrdersCount = overviewStats?.totalPassPurchases ?? pagination.total;
-  const totalPassesUnits = purchases.reduce((acc, p) => acc + (p.quantity || 1), 0);
   const confirmedOrdersCount =
-    overviewStats?.passesByStatus.confirmed ??
+    overviewStats?.passesByStatus?.confirmed ??
     purchases.filter((p) => p.status === "CONFIRMED").length;
   const pendingOrdersCount =
-    overviewStats?.passesByStatus.pending ??
+    overviewStats?.passesByStatus?.pending ??
     purchases.filter((p) => p.status === "PENDING").length;
+  const failedOrCancelledOrdersCount = overviewStats
+    ? (overviewStats.passesByStatus?.cancelled ?? 0) +
+      (overviewStats.passesByStatus?.rejected ?? 0)
+    : purchases.filter((p) => p.status === "CANCELLED" || p.status === "REJECTED").length;
 
   // Detail Modal & Action Dialog State
   const [activePurchase, setActivePurchase] = useState<AdminPassPurchase | null>(null);
@@ -309,7 +313,7 @@ export function AdminPassesTab({
     });
   };
 
-  // CSV Export: Exports FULL currently filtered dataset
+  // CSV Export: Exports FULL currently filtered dataset expanded into individual pass/recipient rows
   const handleExportCSV = async () => {
     setIsExporting(true);
     try {
@@ -320,78 +324,63 @@ export function AdminPassesTab({
       if (selectedPaymentStatus !== "all") params.append("paymentStatus", selectedPaymentStatus);
 
       const res = await apiGet<ExportPassResponse>(`/admin/pass-purchases/export?${params.toString()}`);
-      const data = res.data.passPurchases;
+      let data = res.data.passPurchases;
 
       if (!data || data.length === 0) {
         toast.info("No pass purchases match current filters to export.");
         return;
       }
 
-      const headers = [
-        "Pass Number",
-        "Full Name",
-        "Email",
-        "Phone",
-        "Category",
-        "College",
-        "Institute",
-        "Year",
-        "Semester",
-        "Pass Name",
-        "Quantity",
-        "Status",
-        "Payment Status",
-        "Amount (INR)",
-        "Transaction ID",
-        "Purchased At",
-      ];
+      // Preserve date filter on the dataset if active
+      if (selectedDateFilter !== "all") {
+        const now = new Date();
+        data = data.filter((p) => {
+          const pDate = new Date(p.createdAt);
+          if (selectedDateFilter === "today") {
+            return pDate.toDateString() === now.toDateString();
+          }
+          if (selectedDateFilter === "7days") {
+            return now.getTime() - pDate.getTime() <= 7 * 24 * 60 * 60 * 1000;
+          }
+          if (selectedDateFilter === "30days") {
+            return now.getTime() - pDate.getTime() <= 30 * 24 * 60 * 60 * 1000;
+          }
+          return true;
+        });
 
-      const escapeCSV = (val: unknown) => {
-        if (val === null || val === undefined) return '""';
-        const str = String(val).replace(/"/g, '""');
-        return `"${str}"`;
-      };
+        if (data.length === 0) {
+          toast.info("No pass purchases match current date filter to export.");
+          return;
+        }
+      }
 
-      const rows = data.map((p) => [
-        escapeCSV(p.passNumber),
-        escapeCSV(p.fullName),
-        escapeCSV(p.email),
-        escapeCSV(p.phone),
-        escapeCSV(p.participantCategory),
-        escapeCSV(p.collegeName || ""),
-        escapeCSV(p.institute || ""),
-        escapeCSV(p.year || ""),
-        escapeCSV(p.semester || ""),
-        escapeCSV(p.pass?.name || ""),
-        escapeCSV(p.quantity),
-        escapeCSV(p.status),
-        escapeCSV(p.payment?.status || "UNPAID"),
-        escapeCSV(p.payment?.amount ?? ((p.pass?.price || 0) * p.quantity)),
-        escapeCSV(p.payment?.transactionId || ""),
-        escapeCSV(new Date(p.createdAt).toISOString()),
-      ]);
+      const { csvContent, totalPassesCount } = generatePassPurchasesCsv(data);
 
-      const csvContent = "\uFEFF" + [headers.join(","), ...rows.map((r) => r.join(","))].join("\r\n");
       const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.setAttribute("href", url);
       link.setAttribute(
         "download",
-        `euphoria_pass_purchases_${new Date().toISOString().slice(0, 10)}.csv`
+        `euphoria_pass_orders_${new Date().toISOString().slice(0, 10)}.csv`
       );
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
       URL.revokeObjectURL(url);
 
-      toast.success(`Exported ${data.length} festival pass purchases to CSV`);
-    } catch (err: any) {
-      toast.error(err.message || "Failed to export pass purchases");
+      toast.success(
+        `Exported ${totalPassesCount} individual pass recipient record${
+          totalPassesCount === 1 ? "" : "s"
+        } across ${data.length} order${data.length === 1 ? "" : "s"} to CSV`
+      );
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to export pass purchases");
     } finally {
       setIsExporting(false);
     }
   };
+
 
   const clearFilters = () => {
     setSearch("");
@@ -513,20 +502,8 @@ export function AdminPassesTab({
               <Ticket className="size-3.5" />
             </div>
           </div>
-          <div className="text-2xl font-extrabold text-white mt-1.5">{totalOrdersCount}</div>
+          <div className="text-2xl font-extrabold text-white mt-1.5">{totalOrdersCount.toLocaleString()}</div>
           <p className="text-[11px] text-white/50 mt-0.5">Orders recorded</p>
-        </Card>
-
-        {/* Total Passes */}
-        <Card className="border border-white/[0.1] bg-[#16112c] rounded-2xl p-4 shadow-lg shadow-black/25">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-white/50">Total Passes</span>
-            <div className="flex size-7 items-center justify-center rounded-lg bg-euphoria-purple/15 text-pink-300 border border-euphoria-purple/30">
-              <Ticket className="size-3.5" />
-            </div>
-          </div>
-          <div className="text-2xl font-extrabold text-white mt-1.5">{totalPassesUnits}</div>
-          <p className="text-[11px] text-white/50 mt-0.5">Passes across loaded orders</p>
         </Card>
 
         {/* Confirmed */}
@@ -537,7 +514,7 @@ export function AdminPassesTab({
               <CheckCircle className="size-3.5" />
             </div>
           </div>
-          <div className="text-2xl font-extrabold text-emerald-400 mt-1.5">{confirmedOrdersCount}</div>
+          <div className="text-2xl font-extrabold text-emerald-400 mt-1.5">{confirmedOrdersCount.toLocaleString()}</div>
           <p className="text-[11px] text-white/50 mt-0.5">Confirmed payment</p>
         </Card>
 
@@ -549,8 +526,20 @@ export function AdminPassesTab({
               <Clock className="size-3.5" />
             </div>
           </div>
-          <div className="text-2xl font-extrabold text-amber-300 mt-1.5">{pendingOrdersCount}</div>
+          <div className="text-2xl font-extrabold text-amber-300 mt-1.5">{pendingOrdersCount.toLocaleString()}</div>
           <p className="text-[11px] text-white/50 mt-0.5">Awaiting verification</p>
+        </Card>
+
+        {/* Failed / Cancelled */}
+        <Card className="border border-white/[0.1] bg-[#16112c] rounded-2xl p-4 shadow-lg shadow-black/25">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-wider text-white/50">Failed / Cancelled</span>
+            <div className="flex size-7 items-center justify-center rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/30">
+              <XCircle className="size-3.5" />
+            </div>
+          </div>
+          <div className="text-2xl font-extrabold text-rose-400 mt-1.5">{failedOrCancelledOrdersCount.toLocaleString()}</div>
+          <p className="text-[11px] text-white/50 mt-0.5">Failed or cancelled</p>
         </Card>
       </div>
 

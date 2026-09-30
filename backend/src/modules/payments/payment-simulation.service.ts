@@ -162,6 +162,7 @@ export class PaymentSimulationService {
           const prevTxn = prevPayment.transactionId;
           if (
             prevTxn &&
+            !prevTxn.startsWith("TXN_INIT_") &&
             !priorHistory.some(
               (h: any) => h.txnid === prevTxn || h.transactionId === prevTxn
             )
@@ -292,6 +293,7 @@ export class PaymentSimulationService {
           const prevTxn = prevPayment.transactionId;
           if (
             prevTxn &&
+            !prevTxn.startsWith("TXN_INIT_") &&
             !priorHistory.some(
               (h: any) => h.txnid === prevTxn || h.transactionId === prevTxn
             )
@@ -533,6 +535,7 @@ export class PaymentSimulationService {
           const prevTxn = paymentRecord.transactionId;
           if (
             prevTxn &&
+            !prevTxn.startsWith("TXN_INIT_") &&
             !priorHistory.some(
               (h: any) => h.txnid === prevTxn || h.transactionId === prevTxn
             )
@@ -636,6 +639,7 @@ export class PaymentSimulationService {
           const prevTxn = paymentRecord.transactionId;
           if (
             prevTxn &&
+            !prevTxn.startsWith("TXN_INIT_") &&
             !priorHistory.some(
               (h: any) => h.txnid === prevTxn || h.transactionId === prevTxn
             )

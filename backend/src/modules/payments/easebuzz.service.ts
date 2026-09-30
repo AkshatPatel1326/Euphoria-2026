@@ -481,13 +481,16 @@ export class EasebuzzService {
 
         // Archive the existingPayment attempt if it is not already in priorHistory
         const prevTxnid = existingPayment.transactionId;
+        const isInternalPlaceholder = Boolean(
+          prevTxnid && prevTxnid.startsWith("TXN_INIT_")
+        );
         const isAlreadyArchived =
           prevTxnid &&
           priorHistory.some(
             (h: any) => h.txnid === prevTxnid || h.transactionId === prevTxnid
           );
 
-        if (prevTxnid && !isAlreadyArchived) {
+        if (prevTxnid && !isInternalPlaceholder && !isAlreadyArchived) {
           const prevInitiatedAt =
             existingGResp.currentAttempt?.initiatedAt ||
             existingPayment.createdAt?.toISOString() ||
@@ -792,7 +795,17 @@ export class EasebuzzService {
 
     // 6. Reconcile Status
     const isSuccess = incomingStatus === "success";
-    const isCancelled = incomingStatus === "usercancelled";
+    const isCancelled =
+      incomingStatus === "usercancelled" ||
+      incomingStatus === "user_cancelled" ||
+      incomingStatus === "cancelled" ||
+      incomingStatus === "user_cancel" ||
+      incomingStatus === "usercancel" ||
+      incomingStatus === "dropped" ||
+      (typeof body.error_Message === "string" &&
+        body.error_Message.toLowerCase().includes("user cancel")) ||
+      (typeof body.error === "string" &&
+        body.error.toLowerCase().includes("user cancel"));
     const mode = parsePaymentMode(body.mode);
 
     if (isSuccess) {

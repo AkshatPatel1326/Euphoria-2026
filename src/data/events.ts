@@ -680,7 +680,7 @@ export const events: EuphoriaEvent[] = [
     category: "science-tech",
     description:
       "A LAN gaming tournament bringing together the best gamers on campus.",
-    poster: "/assets/Lan gaming.jpg",
+    poster: "/assets/Lan Gaming.jpeg",
     registrationFee: "₹149",
     fee: 149,
     registrationType: "individual",
