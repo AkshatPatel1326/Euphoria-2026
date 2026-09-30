@@ -2,7 +2,7 @@ import {
   events as staticEvents,
   type EuphoriaEvent,
   type EventCategory,
-} from "@/data/events";
+} from "../data/events.ts";
 
 /**
  * Valid event categories supported in Euphoria 2026.
