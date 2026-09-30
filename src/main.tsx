@@ -77,7 +77,9 @@ createRoot(document.getElementById("root")!).render(
               <Route path="/" element={<Landing />} />
               <Route path="/passes" element={<PassesPage />} />
               <Route path="/pass" element={<Navigate to="/passes" replace />} />
+              <Route path="/events" element={<Navigate to="/events/cultural" replace />} />
               <Route path="/events/:category" element={<CategoryPage />} />
+              <Route path="/events/:category/:eventSlug" element={<CategoryPage />} />
               <Route path="/my-registrations" element={<MyRegistrations />} />
               <Route
                 path="/auth"

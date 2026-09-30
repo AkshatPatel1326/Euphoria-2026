@@ -6,6 +6,7 @@ import { getRulebookUrl } from "@/data/rulebooks";
 import { deriveDayFromDate } from "@/hooks/use-events";
 import { RegistrationFlow } from "@/features/registrations/components/RegistrationFlow";
 import { resolveEventPoster, handlePosterError } from "@/lib/poster-resolver";
+import { getEventSlug } from "@/lib/event-slugs";
 
 const categoryColor: Record<string, string> = {
   cultural: "text-euphoria-purple",
@@ -555,6 +556,19 @@ export function EventDetailModal({
     }
     return selected;
   }, [event, mngPool, mngVariant, mngStage, sparkPool, sparkVariant, mhPool, mhStage, ffPool, ffVariant, bmPool, bmVariant, stageOnlyPool, swaraStage]);
+
+  // Synchronize browser URL with the currently active event / variant when viewing under /events/
+  useEffect(() => {
+    if (activeEvent && typeof window !== "undefined" && window.location.pathname.startsWith("/events/")) {
+      const slug = getEventSlug(activeEvent);
+      if (slug) {
+        const targetPath = `/events/${slug}`;
+        if (window.location.pathname !== targetPath) {
+          window.history.replaceState(null, "", targetPath);
+        }
+      }
+    }
+  }, [activeEvent]);
 
   const rulebookUrl = useMemo(() => {
     if (

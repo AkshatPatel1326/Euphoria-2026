@@ -1,0 +1,320 @@
+import {
+  events as staticEvents,
+  type EuphoriaEvent,
+  type EventCategory,
+} from "@/data/events";
+
+/**
+ * Valid event categories supported in Euphoria 2026.
+ */
+export const VALID_CATEGORIES: EventCategory[] = [
+  "cultural",
+  "literary-management",
+  "science-tech",
+  "sports",
+  "test",
+];
+
+const CATEGORY_ALIASES: Record<string, EventCategory> = {
+  cultural: "cultural",
+  "literary-management": "literary-management",
+  "literary-and-management": "literary-management",
+  "science-tech": "science-tech",
+  "science-technology": "science-tech",
+  "science-and-technology": "science-tech",
+  sports: "sports",
+  sport: "sports",
+  test: "test",
+};
+
+/**
+ * Extra static fallback events (e.g. ProNight special events and test event)
+ * to guarantee 100% synchronous resolution for any valid event.
+ */
+export const EXTRA_FALLBACK_EVENTS: EuphoriaEvent[] = [
+  {
+    id: "cultural-11",
+    name: "Magic Show — By Sagar Kumar",
+    category: "cultural",
+    description:
+      "An enchanting live magic performance by Sagar Kumar celebrating illusion, wonder, and mystery.",
+    poster: "/assets/Magic show.jpeg",
+    registrationFee: "₹49",
+    fee: 49,
+    registrationType: "individual",
+    minTeamSize: 1,
+    maxTeamSize: 1,
+    registrationOpen: true,
+    date: "30 October 2026",
+    day: "Friday",
+    time: "10:30 AM - 12:00 PM",
+    venue: "Kalpvriksha Auditorium",
+    teamSize: "Individual",
+    prizes: "NA",
+    rules: "Open to all students and attendees with valid registration.",
+  },
+  {
+    id: "cultural-12",
+    name: "Standup Comedy — By Pankaj Upadhyay",
+    category: "cultural",
+    description:
+      "A high-energy live standup comedy performance by Pankaj Upadhyay bringing humor and joy to Euphoria.",
+    poster: "/assets/Standup Comedy.jpeg",
+    registrationFee: "₹199",
+    fee: 199,
+    registrationType: "individual",
+    minTeamSize: 1,
+    maxTeamSize: 1,
+    registrationOpen: true,
+    date: "28 October 2026",
+    day: "Wednesday",
+    time: "02:00 PM - 3:00 PM",
+    venue: "Kalpvriksha Auditorium",
+    teamSize: "Individual",
+    prizes: "NA",
+    rules: "Open to all students and attendees with valid registration.",
+  },
+  {
+    id: "cultural-15",
+    name: "Swara Fiesta — Singing Audition",
+    category: "cultural",
+    description:
+      "Singing audition for vocalists seeking to qualify for the Swara Fiesta showcase.",
+    poster: "/assets/Swar Fiesta Audition.jpg",
+    registrationFee: "₹99",
+    fee: 99,
+    registrationType: "individual",
+    minTeamSize: 1,
+    maxTeamSize: 1,
+    registrationOpen: true,
+    date: "16-10-2026",
+    day: "Friday",
+    time: "10:00 AM to 4:00 PM",
+    venue: "Kalpvriksha Auditorium",
+    teamSize: "Individual",
+    prizes: "Advancement to Competition Round",
+    rules: "Solo vocalists only. Two rounds: elimination and finale.",
+    facultyCoordinator: "Prof. Pranjali Shukla - 9179276626, Prof. Surbhi Sudame - 9713742310",
+    studentCoordinator: "Ms. Yogeshwari Agrawal - 8085184206, Ms. Himashi Bhola - 9630843077",
+    eventFamily: "Swara Fiesta",
+    stage: "audition",
+  },
+  {
+    id: "test-event-easebuzz-sandbox",
+    name: "EUPHORIA TEST EVENT — DELETE AFTER TESTING",
+    category: "test",
+    description: "Sandbox QA test event for payment verification.",
+    poster: null,
+    registrationFee: "₹1",
+    fee: 1,
+    registrationType: "individual",
+    minTeamSize: 1,
+    maxTeamSize: 1,
+    registrationOpen: true,
+    date: "TBA",
+    day: "TBA",
+    time: "TBA",
+    venue: "TBA",
+    teamSize: "Individual",
+    prizes: "NA",
+    rules: "",
+  },
+];
+
+/**
+ * Mapping of canonical and human-friendly aliases to real database event IDs.
+ */
+export const CANONICAL_ALIASES: Record<string, string> = {
+  // Cultural
+  "battle-of-bands": "cultural-4",
+  "swara-fiesta": "cultural-3",
+  "swar-fiesta": "cultural-3",
+  "swara-fiesta-main": "cultural-3",
+  "swar-fiesta-main": "cultural-3",
+  "swara-fiesta-audition": "cultural-15",
+  "swar-fiesta-audition": "cultural-15",
+  "swara-fiesta-singing-audition": "cultural-15",
+
+  // Move & Groove
+  "move-and-groove-solo-audition": "cultural-13",
+  "move-and-groove-solo": "cultural-13",
+  "move-and-groove-solo-dance-audition": "cultural-13",
+  "move-and-groove-solo-main": "cultural-1",
+  "move-and-groove-solo-competition": "cultural-1",
+  "move-and-groove-solo-dance-competition": "cultural-1",
+  "move-and-groove-group-audition": "cultural-14",
+  "move-and-groove-group": "cultural-14",
+  "move-and-groove-group-dance-audition": "cultural-14",
+  "move-and-groove-group-main": "cultural-2",
+  "move-and-groove-group-competition": "cultural-2",
+  "move-and-groove-group-dance-competition": "cultural-2",
+
+  // Fashion Fiesta
+  "fashion-fiesta-single-dress": "cultural-5",
+  "fashion-fiesta-1-dress": "cultural-5",
+  "fashion-fiesta-max-6-dress": "cultural-7",
+  "fashion-fiesta-6-dress": "cultural-7",
+
+  // Model Hunt
+  "model-hunt-audition": "cultural-8",
+  "model-hunt-finalist": "cultural-9",
+
+  // Media / Entertainment
+  "reel-and-photography": "cultural-10",
+  "reel-and-photography-competition": "cultural-10",
+  "magic-show": "cultural-11",
+  "magic-show-by-sagar-kumar": "cultural-11",
+  "standup-comedy": "cultural-12",
+  "standup-comedy-by-pankaj-upadhyay": "cultural-12",
+
+  // Literary & Management
+  "crack-the-clue": "lit-1",
+  "crack-the-clue-treasure-hunt": "lit-1",
+  "bid-to-win": "lit-2",
+  "bid-to-win-ipl-auction": "lit-2",
+  "meme-battle": "lit-3",
+  "meme-battle-the-marketing-war": "lit-3",
+  "battle-of-brands": "lit-4",
+  "idea-verse": "lit-5",
+  "the-great-debate": "lit-6",
+  "the-great-debate-debate-competition": "lit-6",
+  "vocal-ink": "lit-7",
+  "vocal-ink-slam-poetry": "lit-7",
+
+  // Science & Tech
+  "idea-spark-single": "sci-1",
+  "ideaspark-single": "sci-1",
+  "idea-spark-group": "sci-2",
+  "ideaspark-group": "sci-2",
+  "lan-gaming": "sci-6",
+  "lan-gamming": "sci-6",
+  "robo-race": "sci-7",
+  "para-coding": "sci-8",
+  "para-coading": "sci-8",
+  "decoder-spyder": "sci-9",
+  "bridge-making": "sci-10",
+  "birdge-making": "sci-10",
+
+  // Sports
+  "cricket": "sport-1",
+  "football": "sport-2",
+  "basketball": "sport-3",
+  "basketball-3-v-3": "sport-3",
+  "kabaddi": "sport-4",
+  "carrom": "sport-5",
+  "chess": "sport-6",
+  "volleyball": "sport-7",
+  "table-tennis": "sport-8",
+  "badminton-male-solo": "sport-9",
+  "badminton-solo-men": "sport-9",
+  "badminton-male-single": "sport-9",
+  "badminton-male-double": "sport-10",
+  "badminton-doubles-men": "sport-10",
+  "badminton-male-doubles": "sport-10",
+  "badminton-female": "sport-11",
+  "badminton-doubles-women": "sport-12",
+  "power-lifting": "sport-13",
+  "weight-lifting": "sport-14",
+  "arm-wrestling": "sport-15",
+  "snooker": "sport-16",
+};
+
+/**
+ * Converts any event name into a deterministic, clean, lowercase slug.
+ */
+export function toEventSlug(name: string): string {
+  if (!name) return "";
+  return name
+    .toLowerCase()
+    .replace(/[—–]/g, "-") // Em and En dashes
+    .replace(/&/g, "and") // Ampersand
+    .replace(/[():;,.!?'"/\\+]/g, " ") // Punctuation and brackets
+    .trim()
+    .replace(/\s+/g, "-") // Whitespace to single hyphen
+    .replace(/-+/g, "-") // Collapse multiple hyphens
+    .replace(/^-|-$/g, ""); // Trim leading and trailing hyphens
+}
+
+/**
+ * Returns the authoritative public URL slug for a given EuphoriaEvent.
+ */
+export function getEventSlug(event: EuphoriaEvent): string {
+  if (!event) return "";
+
+  // Canonical overrides for clean, shareable URLs
+  if (event.id === "cultural-4") return "battle-of-bands";
+  if (event.id === "sci-1") return "ideaspark-single";
+  if (event.id === "sci-2") return "ideaspark-group";
+  if (event.id === "sport-9") return "badminton-male-solo";
+  if (event.id === "sport-10") return "badminton-male-double";
+  if (event.id === "cultural-15") return "swara-fiesta-singing-audition";
+  if (event.id === "cultural-3") return "swar-fiesta-solo-singing-competition";
+  if (event.id === "cultural-13") return "move-and-groove-solo-dance-audition";
+  if (event.id === "cultural-1") return "move-and-groove-solo-dance-competition";
+  if (event.id === "cultural-14") return "move-and-groove-group-dance-audition";
+  if (event.id === "cultural-2") return "move-and-groove-group-dance-competition";
+  if (event.id === "cultural-11") return "magic-show-by-sagar-kumar";
+  if (event.id === "cultural-12") return "standup-comedy-by-pankaj-upadhyay";
+
+  return toEventSlug(event.name);
+}
+
+/**
+ * Checks if a string matches one of the category routes.
+ */
+export function isCategorySlug(slug: string): boolean {
+  if (!slug) return false;
+  const normalized = slug.toLowerCase().trim();
+  return Boolean(CATEGORY_ALIASES[normalized]);
+}
+
+/**
+ * Normalizes a category slug or alias into an authoritative EventCategory.
+ */
+export function normalizeCategorySlug(slug: string): EventCategory | null {
+  if (!slug) return null;
+  const normalized = slug.toLowerCase().trim();
+  return CATEGORY_ALIASES[normalized] || null;
+}
+
+/**
+ * Resolves an event by its slug, alias, or database ID.
+ * Returns the exact EuphoriaEvent object, or null if not found.
+ */
+export function findEventBySlugOrId(
+  slugOrId: string,
+  extraEvents: EuphoriaEvent[] = []
+): EuphoriaEvent | null {
+  if (!slugOrId) return null;
+  const q = slugOrId.toLowerCase().trim();
+
+  // Combine dynamic live events with static fallbacks
+  // Live dynamic events take precedence to ensure live capacity/pricing are used
+  const pool = [...extraEvents, ...EXTRA_FALLBACK_EVENTS, ...staticEvents];
+
+  // 1. Direct ID match (e.g. "cultural-4", "sport-9", "sci-1")
+  const byId = pool.find((e) => e.id.toLowerCase() === q);
+  if (byId) return byId;
+
+  // 2. Canonical alias match (e.g. "battle-of-bands" -> "cultural-4")
+  const aliasId = CANONICAL_ALIASES[q];
+  if (aliasId) {
+    const byAlias = pool.find((e) => e.id.toLowerCase() === aliasId.toLowerCase());
+    if (byAlias) return byAlias;
+  }
+
+  // 3. Deterministic generated slug match (e.g. toEventSlug(e.name) === q)
+  const bySlug = pool.find((e) => toEventSlug(e.name) === q);
+  if (bySlug) return bySlug;
+
+  // 4. Normalized alphanumeric match (ignores hyphens and punctuation)
+  const cleanQ = q.replace(/[^a-z0-9]/g, "");
+  if (cleanQ) {
+    const byFuzzy = pool.find(
+      (e) => toEventSlug(e.name).replace(/[^a-z0-9]/g, "") === cleanQ
+    );
+    if (byFuzzy) return byFuzzy;
+  }
+
+  return null;
+}

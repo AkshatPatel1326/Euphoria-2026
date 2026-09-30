@@ -12,6 +12,12 @@ import { useEvents } from "@/hooks/use-events";
 import { EventCard } from "@/features/events/components/EventCard";
 import { EventCardSkeleton } from "@/features/events/components/EventCardSkeleton";
 import { EventDetailModal } from "@/features/events/components/EventDetailModal";
+import {
+  findEventBySlugOrId,
+  getEventSlug,
+  normalizeCategorySlug,
+  VALID_CATEGORIES,
+} from "@/lib/event-slugs";
 
 const validCategories: EventCategory[] = [
   "cultural",
@@ -615,44 +621,117 @@ function CategoryContent({
 }
 
 export default function CategoryPage() {
-  const { category } = useParams<{ category: string }>();
+  const { category, eventSlug } = useParams<{ category?: string; eventSlug?: string }>();
   const navigate = useNavigate();
-  const [selectedEvent, setSelectedEvent] = useState<string | null>(null);
-  const [selectedStage, setSelectedStage] = useState<"audition" | "main" | "finalist" | undefined>(undefined);
 
-  // Scroll to top when navigating
-  useEffect(() => {
-    window.scrollTo({ top: 0, behavior: "instant" });
-  }, [category]);
+  // Normalize route param (handles both /events/:category and /events/:slug)
+  const rawParam = (eventSlug || category || "").trim();
+  const directCategory = eventSlug ? normalizeCategorySlug(category || "") : normalizeCategorySlug(rawParam);
 
-  const isValid = validCategories.includes(category as EventCategory);
-  const cat = category as EventCategory;
-  const meta = isValid ? categoryMeta[cat] : null;
+  // If rawParam is not a category, try resolving it as an event slug or ID
+  const directResolvedEvent = useMemo(() => {
+    if (directCategory && !eventSlug) return null;
+    return findEventBySlugOrId(eventSlug || rawParam);
+  }, [directCategory, eventSlug, rawParam]);
+
+  // Determine effective category
+  const cat: EventCategory | null = directCategory || (directResolvedEvent ? directResolvedEvent.category : null);
+  const isValid = cat !== null && VALID_CATEGORIES.includes(cat);
+  const meta = isValid && cat ? categoryMeta[cat] : null;
+
+  // Selected event state - initialized with directResolvedEvent if present
+  const [selectedEvent, setSelectedEvent] = useState<string | null>(
+    directResolvedEvent ? directResolvedEvent.id : null
+  );
+  const [selectedStage, setSelectedStage] = useState<"audition" | "main" | "finalist" | undefined>(
+    directResolvedEvent ? directResolvedEvent.stage : undefined
+  );
 
   // Fetch events from backend API filtered by category
   const { events: categoryEvents, isLoading: eventsLoading } = useEvents(
-    isValid ? cat : undefined
+    isValid && cat ? cat : undefined
   );
 
-  const selectedEventData = categoryEvents.find((e) => e.id === selectedEvent) ?? null;
-  const posterSrc = isValid ? categoryPosters[cat] : null;
+  // Sync state whenever the URL param changes (e.g. browser Back / Forward navigation)
+  useEffect(() => {
+    if (directResolvedEvent) {
+      setSelectedEvent(directResolvedEvent.id);
+      setSelectedStage(directResolvedEvent.stage);
+    } else if (directCategory && !eventSlug) {
+      setSelectedEvent(null);
+      setSelectedStage(undefined);
+    }
+  }, [directResolvedEvent, directCategory, eventSlug]);
+
+  // Update document title for shareability
+  useEffect(() => {
+    if (directResolvedEvent) {
+      document.title = `${directResolvedEvent.name} | SAGE Euphoria 2026`;
+    } else if (meta) {
+      document.title = `${meta.label} Events | SAGE Euphoria 2026`;
+    } else {
+      document.title = "Events | SAGE Euphoria 2026";
+    }
+    return () => {
+      document.title = "SAGE Euphoria 2026 — The Defining Campus Experience";
+    };
+  }, [directResolvedEvent, meta]);
+
+  // Scroll to top when navigating categories
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }, [cat]);
+
+  // The active event data is resolved from categoryEvents (live backend data)
+  // or falls back to directResolvedEvent or static fallback
+  const selectedEventData = useMemo(() => {
+    if (!selectedEvent) return null;
+    const foundLive = categoryEvents.find((e) => e.id === selectedEvent);
+    if (foundLive) return foundLive;
+    if (directResolvedEvent && directResolvedEvent.id === selectedEvent) {
+      return directResolvedEvent;
+    }
+    return findEventBySlugOrId(selectedEvent, categoryEvents);
+  }, [selectedEvent, categoryEvents, directResolvedEvent]);
+
+  const posterSrc = isValid && cat ? categoryPosters[cat] : null;
 
   const handleSelectEvent = (event: EuphoriaEvent) => {
     setSelectedEvent(event.id);
     setSelectedStage(event.stage);
+    const slug = getEventSlug(event);
+    navigate(`/events/${slug}`, { replace: false });
   };
 
-  if (!isValid || !meta) {
+  const handleCloseModal = () => {
+    setSelectedEvent(null);
+    setSelectedStage(undefined);
+    if (cat) {
+      navigate(`/events/${cat}`, { replace: false });
+    } else {
+      navigate("/events/cultural", { replace: false });
+    }
+  };
+
+  if (!isValid || !meta || !cat) {
     return (
       <div className="min-h-screen bg-euphoria-dark flex items-center justify-center">
-        <div className="text-center">
-          <p className="text-white/60 mb-4">Category not found.</p>
-          <button
-            onClick={() => navigate("/")}
-            className="text-euphoria-aqua/75 text-sm tracking-wider uppercase hover:text-euphoria-aqua transition-colors"
-          >
-            Back to home
-          </button>
+        <div className="text-center px-4">
+          <p className="text-white/60 mb-4">Event or category not found.</p>
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+            <button
+              onClick={() => navigate("/events/cultural")}
+              className="text-euphoria-aqua/90 border border-euphoria-aqua/30 rounded-lg px-4 py-2 text-xs tracking-wider uppercase hover:bg-euphoria-aqua/10 transition-colors cursor-pointer"
+            >
+              Explore Cultural Events
+            </button>
+            <button
+              onClick={() => navigate("/")}
+              className="text-white/60 text-xs tracking-wider uppercase hover:text-white transition-colors cursor-pointer"
+            >
+              Back to home
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -683,12 +762,9 @@ export default function CategoryPage() {
       {/* Event detail modal — rendered outside AnimatePresence to persist */}
       <EventDetailModal
         event={selectedEventData}
-        allEvents={categoryEvents}
+        allEvents={categoryEvents.length > 0 ? categoryEvents : undefined}
         initialStage={selectedStage}
-        onClose={() => {
-          setSelectedEvent(null);
-          setSelectedStage(undefined);
-        }}
+        onClose={handleCloseModal}
       />
     </>
   );
