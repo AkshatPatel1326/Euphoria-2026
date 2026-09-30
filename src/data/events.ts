@@ -617,7 +617,7 @@ export const events: EuphoriaEvent[] = [
     category: "science-tech",
     description:
       "A hands-on model and product-making competition across science, pharma, and agriculture.",
-    poster: "/assets/Model Product Making.png",
+    poster: "/assets/Model Product Makin.jpeg",
     registrationFee: "₹249",
     fee: 249,
     registrationType: "individual",
@@ -638,7 +638,7 @@ export const events: EuphoriaEvent[] = [
     category: "science-tech",
     description:
       "An oral and poster presentation competition for research across science domains.",
-    poster: "/assets/Oral Poster Presentation.png",
+    poster: "/assets/Oral Poster Making.jpeg",
     registrationFee: "₹249",
     fee: 249,
     registrationType: "individual",
