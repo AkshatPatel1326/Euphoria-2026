@@ -234,6 +234,52 @@ export async function generateEventMeta() {
   }
 
   console.log(`\n✨ Successfully generated ${writtenCount} event SEO HTML shells in dist/events/!`);
+
+  // 6. Generate Festival Pass SEO static shell (dist/passes/index.html & dist/pass/index.html)
+  const passTitle = "Festival Passes | SAGE Euphoria 2026";
+  const passDesc =
+    "Get your SAGE Euphoria 2026 Festival Pass. Experience 3 electrifying days of celebrity Pro Nights, star concerts, cultural showcases, and competitions.";
+  const passCanonicalUrl = `${BASE_URL}/passes`;
+  const passImage = DEFAULT_POSTER;
+
+  const passMetaBlock = `  <title>${escapeHtml(passTitle)}</title>
+  <meta name="description" content="${escapeHtml(passDesc)}" />
+  <link rel="canonical" href="${escapeHtml(passCanonicalUrl)}" />
+
+  <!-- Open Graph / Facebook / WhatsApp -->
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="${escapeHtml(passCanonicalUrl)}" />
+  <meta property="og:title" content="${escapeHtml(passTitle)}" />
+  <meta property="og:description" content="${escapeHtml(passDesc)}" />
+  <meta property="og:image" content="${escapeHtml(passImage)}" />
+  <meta property="og:site_name" content="SAGE Euphoria 2026" />
+
+  <!-- Twitter / X -->
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:url" content="${escapeHtml(passCanonicalUrl)}" />
+  <meta name="twitter:title" content="${escapeHtml(passTitle)}" />
+  <meta name="twitter:description" content="${escapeHtml(passDesc)}" />
+  <meta name="twitter:image" content="${escapeHtml(passImage)}" />`;
+
+  let passBaseHtml = templateHtml
+    .replace(/<title>[\s\S]*?<\/title>\s*/i, "")
+    .replace(/<meta\s+name=["']description["'][\s\S]*?\/?>\s*/i, "");
+
+  if (!passBaseHtml.includes("GTM-NN33DQT")) {
+    passBaseHtml = passBaseHtml.replace(/<head(\s*[^>]*)>/i, `<head$1>\n  ${GTM_HEAD_SNIPPET}`);
+  }
+  if (!passBaseHtml.includes("https://www.googletagmanager.com/ns.html?id=GTM-NN33DQT")) {
+    passBaseHtml = passBaseHtml.replace(/<body(\s*[^>]*)>/i, `<body$1>\n  ${GTM_BODY_SNIPPET}`);
+  }
+
+  const passInjectedHtml = passBaseHtml.replace("</head>", `${passMetaBlock}\n</head>`);
+
+  for (const passSlug of ["passes", "pass"]) {
+    const passDir = path.join(DIST_DIR, passSlug);
+    fs.mkdirSync(passDir, { recursive: true });
+    fs.writeFileSync(path.join(passDir, "index.html"), passInjectedHtml, "utf8");
+  }
+  console.log(`✓ Generated Festival Pass SEO HTML shells for /passes and /pass.`);
   console.log(`✓ Original dist/index.html preserved for homepage & category routes.`);
   console.log("==================================================\n");
 }

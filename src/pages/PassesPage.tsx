@@ -109,6 +109,14 @@ export default function PassesPage() {
     }
   }, [searchParams]);
 
+  // Document title for SEO and shareability
+  useEffect(() => {
+    document.title = "Festival Passes | SAGE Euphoria 2026";
+    return () => {
+      document.title = "SAGE Euphoria 2026 — The Defining Campus Experience";
+    };
+  }, []);
+
   return (
     <div className="min-h-screen bg-euphoria-dark text-white selection:bg-euphoria-aqua/30 selection:text-white flex flex-col relative overflow-x-hidden">
       <SmoothCursor />

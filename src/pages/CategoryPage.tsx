@@ -184,17 +184,19 @@ function CategoryContent({
 
   // Group related events into unified families for Cultural and Science & Tech categories
   const eventItems = useMemo<EventListItem[]>(() => {
-    // Magic Show and Standup Comedy are now showcased in the dedicated Entertainment section
+    // Magic Show, Standup Comedy, and Red Bull DJ Night are showcased in the dedicated Headliners / Entertainment section
     const displayedEvents =
       cat === "cultural"
         ? categoryEvents.filter(
             (e) =>
               e.id !== "cultural-11" &&
               e.id !== "cultural-12" &&
+              e.id !== "cultural-red-bull-dj-night" &&
               e.id !== "cultural-6" &&
               e.status !== "DRAFT" &&
               !e.name.toLowerCase().includes("magic show") &&
               !e.name.toLowerCase().includes("standup comedy") &&
+              !e.name.toLowerCase().includes("red bull") &&
               !e.name.toLowerCase().includes("graduation student")
           )
         : categoryEvents.filter((e) => e.status !== "DRAFT" && e.id !== "cultural-6");

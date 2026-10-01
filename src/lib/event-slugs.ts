@@ -100,6 +100,51 @@ export const EXTRA_FALLBACK_EVENTS: EuphoriaEvent[] = [
     stage: "audition",
   },
   {
+    id: "cultural-red-bull-dj-night",
+    name: "Red Bull DJ Night",
+    category: "cultural",
+    description:
+      "An electrifying night of high-octane electronic beats, festival anthems, and sensory soundscapes at the Euphoria Arena Grounds.",
+    poster: null,
+    registrationFee: "Included with Pass",
+    fee: 0,
+    registrationType: "individual",
+    minTeamSize: 1,
+    maxTeamSize: 1,
+    registrationOpen: false,
+    date: "29 October 2026",
+    day: "Thursday",
+    time: "06:00 PM Onwards",
+    venue: "Euphoria Arena Grounds",
+    teamSize: "Open Access",
+    prizes: "NA",
+    rules: "Access included with valid Euphoria 2026 Festival Pass. Lineup announcement coming soon.",
+  },
+  {
+    id: "sci-11",
+    name: "Junkyard Wars",
+    category: "science-tech",
+    description:
+      "A creative engineering challenge where participants design and assemble working prototypes using scrap and recycled materials.",
+    poster: "/assets/Junkyard wars.jpg",
+    registrationFee: "₹149",
+    fee: 149,
+    registrationType: "individual",
+    minTeamSize: 1,
+    maxTeamSize: 1,
+    registrationOpen: true,
+    date: "29 October 2026",
+    day: "Thursday",
+    time: "10:30 AM- 2:30 PM",
+    venue: "M Block",
+    teamSize: "Individual",
+    prizes: "1st: ₹2,100 | 2nd: ₹1,100",
+    rules:
+      "Teams or individuals must construct a working mechanical model using only the provided scrap and repurposed materials. Judged on creativity, functionality, and structural stability.",
+    facultyCoordinator: "Dr. Gautam Singh - 9643988540",
+    studentCoordinator: "Mr. Nitish Kumar - 8092133245, Mr. Abhishek Singh - 7724017524",
+  },
+  {
     id: "test-event-easebuzz-sandbox",
     name: "EUPHORIA TEST EVENT — DELETE AFTER TESTING",
     category: "test",
@@ -166,6 +211,8 @@ export const CANONICAL_ALIASES: Record<string, string> = {
   "magic-show-by-sagar-kumar": "cultural-11",
   "standup-comedy": "cultural-12",
   "standup-comedy-by-pankaj-upadhyay": "cultural-12",
+  "red-bull-dj-night": "cultural-red-bull-dj-night",
+  "redbull-dj-night": "cultural-red-bull-dj-night",
 
   // Literary & Management
   "crack-the-clue": "lit-1",
@@ -189,16 +236,20 @@ export const CANONICAL_ALIASES: Record<string, string> = {
   "lan-gaming": "sci-6",
   "lan-gamming": "sci-6",
   "robo-race": "sci-7",
+  "coding-mania": "sci-8",
   "para-coding": "sci-8",
   "para-coading": "sci-8",
   "decoder-spyder": "sci-9",
   "bridge-making": "sci-10",
   "birdge-making": "sci-10",
+  "junkyard-wars": "sci-11",
 
   // Sports
   "cricket": "sport-1",
   "football": "sport-2",
+  "football-7-a-side": "sport-2",
   "basketball": "sport-3",
+  "basketball-3-vs-3": "sport-3",
   "basketball-3-v-3": "sport-3",
   "kabaddi": "sport-4",
   "carrom": "sport-5",
@@ -253,8 +304,13 @@ export function getEventSlug(event: EuphoriaEvent): string {
   if (event.id === "cultural-1") return "move-and-groove-solo-dance-competition";
   if (event.id === "cultural-14") return "move-and-groove-group-dance-audition";
   if (event.id === "cultural-2") return "move-and-groove-group-dance-competition";
-  if (event.id === "cultural-11") return "magic-show-by-sagar-kumar";
-  if (event.id === "cultural-12") return "standup-comedy-by-pankaj-upadhyay";
+  if (event.id === "cultural-11") return "magic-show";
+  if (event.id === "cultural-12") return "standup-comedy";
+  if (event.id === "cultural-red-bull-dj-night") return "red-bull-dj-night";
+  if (event.id === "sci-8") return "coding-mania";
+  if (event.id === "sci-11") return "junkyard-wars";
+  if (event.id === "sport-2") return "football-7-a-side";
+  if (event.id === "sport-3") return "basketball-3-vs-3";
 
   return toEventSlug(event.name);
 }

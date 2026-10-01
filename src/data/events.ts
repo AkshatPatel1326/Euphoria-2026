@@ -718,7 +718,7 @@ export const events: EuphoriaEvent[] = [
   },
   {
     id: "sci-8",
-    name: "Para Coading",
+    name: "Coding Mania",
     category: "science-tech",
     description:
       "A parallel coding competition testing programming speed, accuracy, and teamwork.",
@@ -728,13 +728,13 @@ export const events: EuphoriaEvent[] = [
     registrationType: "individual",
     minTeamSize: 1,
     maxTeamSize: 2,
-    registrationOpen: false,
-    date: "TBA",
-    day: "TBA",
-    time: "TBA",
-    venue: "TBA",
+    registrationOpen: true,
+    date: "29 October 2026",
+    day: "Thursday",
+    time: "10:30 AM- 2:30 PM",
+    venue: "Computer Labs",
     teamSize: "Individual or Pair",
-    prizes: "4th: ₹2,100 | 2nd: ₹1,100",
+    prizes: "1st: ₹2,100 | 2nd: ₹1,100",
     rules: "Solve coding challenges in parallel. Time limit enforced.",
   },
   {
@@ -779,6 +779,30 @@ export const events: EuphoriaEvent[] = [
     prizes: "6th: ₹2,100 | 2nd: ₹1,100",
     rules: "Build a bridge from provided materials. Tested on load capacity.",
   },
+  {
+    id: "sci-11",
+    name: "Junkyard Wars",
+    category: "science-tech",
+    description:
+      "A creative engineering challenge where participants design and assemble working prototypes using scrap and recycled materials.",
+    poster: "/assets/Junkyard wars.jpg",
+    registrationFee: "₹149",
+    fee: 149,
+    registrationType: "individual",
+    minTeamSize: 1,
+    maxTeamSize: 1,
+    registrationOpen: true,
+    date: "29 October 2026",
+    day: "Thursday",
+    time: "10:30 AM- 2:30 PM",
+    venue: "M Block",
+    teamSize: "Individual",
+    prizes: "1st: ₹2,100 | 2nd: ₹1,100",
+    rules:
+      "Teams or individuals must construct a working mechanical model using only the provided scrap and repurposed materials. Judged on creativity, functionality, and structural stability.",
+    facultyCoordinator: "Dr. Gautam Singh - 9643988540",
+    studentCoordinator: "Mr. Nitish Kumar - 8092133245, Mr. Abhishek Singh - 7724017524",
+  },
 
   // ═══════════════════════════════════════════
   // SPORTS
@@ -805,7 +829,7 @@ export const events: EuphoriaEvent[] = [
   },
   {
     id: "sport-2",
-    name: "Football",
+    name: "Football 7 a Side",
     category: "sports",
     description: "A football tournament bringing together the best players on campus.",
     poster: "/assets/Footaball.jpg",
@@ -825,7 +849,7 @@ export const events: EuphoriaEvent[] = [
   },
   {
     id: "sport-3",
-    name: "Basketball — 3 v 3",
+    name: "Basketball — 3 vs 3",
     category: "sports",
     description: "A 3 v 3 basketball competition for players ready to compete on the court.",
     poster: "/assets/Basketball.jpeg",

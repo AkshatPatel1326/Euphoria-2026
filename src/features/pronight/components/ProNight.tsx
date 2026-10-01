@@ -1,4 +1,5 @@
-import { useState, useRef, useMemo } from "react";
+import { useRef, useMemo } from "react";
+import { useNavigate } from "react-router";
 import { motion, useInView } from "framer-motion";
 import {
   ArrowRight,
@@ -13,7 +14,6 @@ import {
 } from "lucide-react";
 import { events as staticEvents, type EuphoriaEvent } from "@/data/events";
 import { useEvents } from "@/hooks/use-events";
-import { EventDetailModal } from "@/features/events/components/EventDetailModal";
 
 /**
  * ─────────────────────────────────────────────────────────────────────────────
@@ -52,11 +52,9 @@ export const RED_BULL_EVENT_CONFIG = {
 };
 
 export function ProNight() {
+  const navigate = useNavigate();
   const sectionRef = useRef<HTMLElement>(null);
   const inView = useInView(sectionRef, { once: true, margin: "-60px" });
-
-  const [selectedModalEvent, setSelectedModalEvent] =
-    useState<EuphoriaEvent | null>(null);
 
   // Retrieve cultural events (live with static fallback)
   const { events: liveEvents } = useEvents("cultural");
@@ -135,11 +133,9 @@ export function ProNight() {
     return magicEvent.poster || "/assets/Magic show.jpeg";
   }, [magicEvent.poster]);
 
-  const handleScrollToPasses = () => {
-    const el = document.getElementById("passes");
-    if (el) {
-      el.scrollIntoView({ behavior: "smooth" });
-    }
+  const handleGetFestivalPass = () => {
+    navigate("/passes");
+    window.scrollTo({ top: 0, behavior: "instant" });
   };
 
   return (
@@ -340,7 +336,7 @@ export function ProNight() {
                   </div>
 
                   <button
-                    onClick={handleScrollToPasses}
+                    onClick={handleGetFestivalPass}
                     className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-xl font-black text-xs tracking-[0.15em] uppercase bg-gradient-to-r from-euphoria-aqua via-cyan-300 to-euphoria-aqua text-neutral-950 hover:brightness-110 transition-all duration-300 shadow-lg shadow-euphoria-aqua/20 hover:shadow-euphoria-aqua/35 hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
                   >
                     <span>GET FESTIVAL PASS</span>
@@ -371,7 +367,10 @@ export function ProNight() {
               }}
             />
 
-            <div className="relative h-full flex flex-col justify-between rounded-2xl sm:rounded-3xl border border-white/[0.1] group-hover:border-rose-500/35 bg-[#0b0614]/90 backdrop-blur-xl p-5 sm:p-7 overflow-hidden transition-all duration-500 shadow-[0_20px_60px_rgba(0,0,0,0.6)]">
+            <div
+              onClick={() => navigate("/events/red-bull-dj-night")}
+              className="relative h-full flex flex-col justify-between rounded-2xl sm:rounded-3xl border border-white/[0.1] group-hover:border-rose-500/35 bg-[#0b0614]/90 backdrop-blur-xl p-5 sm:p-7 overflow-hidden transition-all duration-500 shadow-[0_20px_60px_rgba(0,0,0,0.6)] cursor-pointer"
+            >
               {/* If official poster is available in the future, render image container */}
               {RED_BULL_EVENT_CONFIG.isRevealed && RED_BULL_EVENT_CONFIG.posterUrl ? (
                 <div className="relative w-full aspect-[16/9] sm:aspect-[2/1] rounded-xl overflow-hidden border border-white/10 mb-4">
@@ -473,9 +472,16 @@ export function ProNight() {
                   </span>
                 </div>
 
-                <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.05] border border-white/10 text-[11px] font-bold tracking-wider uppercase text-white/50 shrink-0">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    navigate("/events/red-bull-dj-night");
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-[11px] font-bold tracking-wider uppercase text-white/70 hover:text-white transition-all cursor-pointer shrink-0"
+                >
                   <span>{RED_BULL_EVENT_CONFIG.actionText}</span>
-                </div>
+                </button>
               </div>
             </div>
           </motion.div>
@@ -588,7 +594,7 @@ export function ProNight() {
                 {/* CTA Button */}
                 <div className="mt-4 pt-3.5 border-t border-white/[0.08]">
                   <button
-                    onClick={() => setSelectedModalEvent(standupEvent)}
+                    onClick={() => navigate("/events/standup-comedy")}
                     className="w-full h-11 sm:h-12 inline-flex items-center justify-center gap-2 px-5 rounded-xl font-bold text-xs tracking-wider uppercase bg-white/[0.08] hover:bg-euphoria-gold hover:text-neutral-950 text-white border border-white/15 hover:border-euphoria-gold transition-all duration-300 active:scale-[0.98] cursor-pointer shadow-md"
                   >
                     <span>VIEW DETAILS & REGISTER</span>
@@ -695,7 +701,7 @@ export function ProNight() {
                 {/* CTA Button */}
                 <div className="mt-5 pt-4 border-t border-white/[0.08]">
                   <button
-                    onClick={() => setSelectedModalEvent(magicEvent)}
+                    onClick={() => navigate("/events/magic-show")}
                     className="w-full h-11 sm:h-12 inline-flex items-center justify-center gap-2 px-5 rounded-xl font-bold text-xs tracking-wider uppercase bg-white/[0.08] hover:bg-euphoria-aqua hover:text-neutral-950 text-white border border-white/15 hover:border-euphoria-aqua transition-all duration-300 active:scale-[0.98] cursor-pointer shadow-md"
                   >
                     <span>VIEW DETAILS & REGISTER</span>
@@ -707,13 +713,6 @@ export function ProNight() {
           </motion.div>
         </div>
       </div>
-
-      {/* ─── EVENT DETAIL & REGISTRATION MODAL ─── */}
-      <EventDetailModal
-        event={selectedModalEvent}
-        allEvents={allEventsList}
-        onClose={() => setSelectedModalEvent(null)}
-      />
     </section>
   );
 }
