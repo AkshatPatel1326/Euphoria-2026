@@ -1,6 +1,6 @@
 import { useState, useMemo, useEffect } from "react";
-import { apiPatch } from "@/lib/api";
-import type { AdminEvent, Category, CoordinatorItem } from "@/types/admin";
+import { apiPatch, apiGet, apiPost, apiDelete } from "@/lib/api";
+import type { AdminEvent, Category, CoordinatorItem, EventOption } from "@/types/admin";
 import { deriveDayFromDate, parseCoordinatorString } from "@/hooks/use-events";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -53,6 +53,7 @@ import {
   GraduationCap,
   Plus,
   Trash2,
+  Layers,
 } from "lucide-react";
 
 interface AdminEventsTabProps {
@@ -160,6 +161,17 @@ export function AdminEventsTab({
   const [facultyCoordinators, setFacultyCoordinators] = useState<CoordinatorItem[]>([]);
   const [studentCoordinators, setStudentCoordinators] = useState<CoordinatorItem[]>([]);
 
+  // Event Options / Disciplines state
+  const [eventOptions, setEventOptions] = useState<EventOption[]>([]);
+  const [allowMultipleOptions, setAllowMultipleOptions] = useState<boolean>(false);
+  const [newOptionName, setNewOptionName] = useState<string>("");
+  const [newOptionPrice, setNewOptionPrice] = useState<string>("300");
+  const [isAddingOption, setIsAddingOption] = useState<boolean>(false);
+  const [editingOptionId, setEditingOptionId] = useState<string | null>(null);
+  const [editOptionName, setEditOptionName] = useState<string>("");
+  const [editOptionPrice, setEditOptionPrice] = useState<string>("");
+  const [isUpdatingOption, setIsUpdatingOption] = useState<boolean>(false);
+
   // Coordinator CRUD helpers
   const handleAddFacultyCoordinator = () => {
     setFacultyCoordinators((prev) => [...prev, { name: "", phone: "" }]);
@@ -195,6 +207,109 @@ export function AdminEventsTab({
     setStudentCoordinators((prev) =>
       prev.map((item, i) => (i === index ? { ...item, [field]: value } : item))
     );
+  };
+
+  // Event Options CRUD helpers
+  const handleAddOption = async () => {
+    if (!editingEvent) return;
+    const name = newOptionName.trim();
+    if (!name) {
+      toast.error("Discipline name cannot be empty");
+      return;
+    }
+    const priceNum = Number(newOptionPrice);
+    if (isNaN(priceNum) || priceNum < 0) {
+      toast.error("Discipline price must be a non-negative number");
+      return;
+    }
+    setIsAddingOption(true);
+    try {
+      const res = await apiPost<{ status: string; message: string; data: { option: EventOption } }>(
+        `/events/${editingEvent.id}/options`,
+        {
+          name,
+          price: priceNum,
+          isActive: true,
+          displayOrder: eventOptions.length,
+        }
+      );
+      toast.success(res.message || `Discipline '${name}' added`);
+      const updated = [...eventOptions, res.data.option];
+      setEventOptions(updated);
+      setNewOptionName("");
+      setNewOptionPrice("300");
+      onEventUpdated({ ...editingEvent, options: updated });
+    } catch (err: any) {
+      toast.error(err.message || "Failed to add discipline");
+    } finally {
+      setIsAddingOption(false);
+    }
+  };
+
+  const handleToggleOptionActive = async (option: EventOption) => {
+    if (!editingEvent) return;
+    try {
+      const res = await apiPatch<{ status: string; message: string; data: { option: EventOption } }>(
+        `/events/${editingEvent.id}/options/${option.id}`,
+        { isActive: !option.isActive }
+      );
+      const updated = eventOptions.map((o) => (o.id === option.id ? res.data.option : o));
+      setEventOptions(updated);
+      toast.success(`'${option.name}' is now ${!option.isActive ? "Active" : "Inactive"}`);
+      onEventUpdated({ ...editingEvent, options: updated });
+    } catch (err: any) {
+      toast.error(err.message || "Failed to update discipline status");
+    }
+  };
+
+  const handleStartEditOption = (opt: EventOption) => {
+    setEditingOptionId(opt.id);
+    setEditOptionName(opt.name);
+    setEditOptionPrice(String(opt.price));
+  };
+
+  const handleSaveEditOption = async (optionId: string) => {
+    if (!editingEvent) return;
+    const name = editOptionName.trim();
+    if (!name) {
+      toast.error("Discipline name cannot be empty");
+      return;
+    }
+    const priceNum = Number(editOptionPrice);
+    if (isNaN(priceNum) || priceNum < 0) {
+      toast.error("Discipline price must be a non-negative number");
+      return;
+    }
+    setIsUpdatingOption(true);
+    try {
+      const res = await apiPatch<{ status: string; message: string; data: { option: EventOption } }>(
+        `/events/${editingEvent.id}/options/${optionId}`,
+        { name, price: priceNum }
+      );
+      const updated = eventOptions.map((o) => (o.id === optionId ? res.data.option : o));
+      setEventOptions(updated);
+      setEditingOptionId(null);
+      toast.success(res.message || "Discipline updated");
+      onEventUpdated({ ...editingEvent, options: updated });
+    } catch (err: any) {
+      toast.error(err.message || "Failed to update discipline");
+    } finally {
+      setIsUpdatingOption(false);
+    }
+  };
+
+  const handleDeleteOption = async (optionId: string, optionName: string) => {
+    if (!editingEvent) return;
+    if (!confirm(`Are you sure you want to delete discipline '${optionName}'?`)) return;
+    try {
+      await apiDelete(`/events/${editingEvent.id}/options/${optionId}`);
+      const updated = eventOptions.filter((o) => o.id !== optionId);
+      setEventOptions(updated);
+      toast.success(`Discipline '${optionName}' deleted`);
+      onEventUpdated({ ...editingEvent, options: updated });
+    } catch (err: any) {
+      toast.error(err.message || "Failed to delete discipline");
+    }
   };
 
   // Auto-calculated read-only day derived from date
@@ -262,6 +377,21 @@ export function AdminEventsTab({
 
     setPosterUrl(event.posterUrl || "");
     setRulebookUrl(event.rules || "");
+
+    setAllowMultipleOptions(event.allowMultipleOptions ?? false);
+    setEventOptions(event.options || []);
+    setNewOptionName("");
+    setNewOptionPrice("300");
+    setEditingOptionId(null);
+
+    // Fetch latest options fresh from backend
+    apiGet<{ status: string; data: { options: EventOption[] } }>(`/events/${event.id}/options`)
+      .then((res) => {
+        if (res?.data?.options) {
+          setEventOptions(res.data.options);
+        }
+      })
+      .catch(() => {});
 
     // Load coordinators from structured array or parsed string
     if (event.facultyCoordinators && event.facultyCoordinators.length > 0) {
@@ -409,6 +539,7 @@ export function AdminEventsTab({
           name: c.name.trim(),
           phone: c.phone.trim(),
         })),
+        allowMultipleOptions,
       };
 
       const res = await apiPatch<{
@@ -975,6 +1106,188 @@ export function AdminEventsTab({
                     Set ₹0 for Free events. The payment gateway strictly fetches this amount from the database upon registration.
                   </p>
                 </div>
+              </div>
+            </div>
+
+            {/* ── 3b. EVENT OPTIONS / DISCIPLINES (REUSABLE) ── */}
+            <div className="p-4 rounded-xl bg-white/[0.02] border border-white/[0.06] space-y-4">
+              <div className="flex items-center justify-between border-b border-white/[0.06] pb-2">
+                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-euphoria-aqua">
+                  <Layers className="size-4" />
+                  3b. Event Options / Disciplines
+                </div>
+                <Badge className="bg-euphoria-aqua/10 text-euphoria-aqua border-euphoria-aqua/30 text-[10px]">
+                  {eventOptions.length} Configured
+                </Badge>
+              </div>
+
+              <p className="text-xs text-white/50">
+                Configure sub-categories, disciplines, or entry options (e.g., Power Lifting: Bench Press, Squat, Deadlift).
+                When disciplines are configured, participants select disciplines during registration and fee is strictly calculated server-side.
+              </p>
+
+              {/* Multiple selection toggle */}
+              <div className="flex items-center justify-between bg-black/20 p-3 rounded-lg border border-white/[0.04]">
+                <div>
+                  <div className="text-xs font-semibold text-white">Allow Multiple Discipline Selection</div>
+                  <div className="text-[11px] text-white/40">
+                    If enabled, participants can choose multiple categories (e.g. Bench Press + Deadlift = ₹600).
+                  </div>
+                </div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setAllowMultipleOptions(!allowMultipleOptions)}
+                  className={`text-xs h-7 px-3 border cursor-pointer ${
+                    allowMultipleOptions
+                      ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/40 hover:bg-emerald-500/30"
+                      : "bg-white/[0.05] text-white/60 border-white/10 hover:bg-white/10"
+                  }`}
+                >
+                  {allowMultipleOptions ? "Multiple Allowed" : "Single Only"}
+                </Button>
+              </div>
+
+              {/* List of current options */}
+              <div className="space-y-2">
+                {eventOptions.length === 0 ? (
+                  <div className="text-xs text-white/40 text-center py-4 bg-black/20 rounded-lg border border-white/[0.04]">
+                    No disciplines configured for this event. Default base fee (₹{fee}) applies.
+                  </div>
+                ) : (
+                  eventOptions.map((opt) => {
+                    const isEditing = editingOptionId === opt.id;
+                    return (
+                      <div
+                        key={opt.id}
+                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-lg bg-black/30 border border-white/10"
+                      >
+                        {isEditing ? (
+                          <div className="flex-1 flex flex-wrap items-center gap-2">
+                            <Input
+                              value={editOptionName}
+                              onChange={(e) => setEditOptionName(e.target.value)}
+                              className="bg-black/50 border-white/20 text-white text-xs h-8 flex-1 min-w-[140px]"
+                              placeholder="Discipline Name"
+                            />
+                            <div className="relative w-28">
+                              <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-white/40 text-xs">₹</span>
+                              <Input
+                                type="number"
+                                min="0"
+                                value={editOptionPrice}
+                                onChange={(e) => setEditOptionPrice(e.target.value)}
+                                className="pl-6 bg-black/50 border-white/20 text-white font-mono text-xs h-8"
+                                placeholder="Price"
+                              />
+                            </div>
+                            <Button
+                              type="button"
+                              size="sm"
+                              disabled={isUpdatingOption}
+                              onClick={() => handleSaveEditOption(opt.id)}
+                              className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs h-8 px-2.5 cursor-pointer"
+                            >
+                              Save
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => setEditingOptionId(null)}
+                              className="text-white/60 hover:text-white text-xs h-8 px-2 cursor-pointer"
+                            >
+                              Cancel
+                            </Button>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="flex items-center gap-2.5">
+                              <span className="font-semibold text-xs text-white">[ {opt.name} ]</span>
+                              <span className="font-mono text-xs font-bold text-euphoria-aqua">
+                                ₹{opt.price.toLocaleString("en-IN")}
+                              </span>
+                              <Badge
+                                className={`text-[10px] px-2 py-0.5 border ${
+                                  opt.isActive
+                                    ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                                    : "bg-rose-500/15 text-rose-300 border-rose-500/30"
+                                }`}
+                              >
+                                {opt.isActive ? "Active" : "Inactive"}
+                              </Badge>
+                            </div>
+                            <div className="flex items-center gap-1.5 self-end sm:self-auto">
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => handleStartEditOption(opt)}
+                                className="text-white/60 hover:text-white hover:bg-white/10 text-xs h-7 px-2 cursor-pointer"
+                              >
+                                Edit
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={() => handleToggleOptionActive(opt)}
+                                className={`text-xs h-7 px-2.5 border cursor-pointer ${
+                                  opt.isActive
+                                    ? "border-amber-500/30 text-amber-300 hover:bg-amber-500/10"
+                                    : "border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/10"
+                                }`}
+                              >
+                                {opt.isActive ? "Disable" : "Enable"}
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => handleDeleteOption(opt.id, opt.name)}
+                                className="text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 text-xs h-7 px-2 cursor-pointer"
+                              >
+                                <Trash2 className="size-3.5" />
+                              </Button>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* Add new option form */}
+              <div className="pt-2 border-t border-white/[0.06] flex flex-wrap items-center gap-2">
+                <Input
+                  placeholder="New Discipline Name (e.g. Bench Press)"
+                  value={newOptionName}
+                  onChange={(e) => setNewOptionName(e.target.value)}
+                  className="bg-black/30 border-white/15 text-white text-xs h-8 flex-1 min-w-[180px]"
+                />
+                <div className="relative w-28">
+                  <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-white/40 text-xs">₹</span>
+                  <Input
+                    type="number"
+                    min="0"
+                    placeholder="Price"
+                    value={newOptionPrice}
+                    onChange={(e) => setNewOptionPrice(e.target.value)}
+                    className="pl-6 bg-black/30 border-white/15 text-white font-mono text-xs h-8"
+                  />
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={isAddingOption}
+                  onClick={handleAddOption}
+                  className="bg-euphoria-aqua hover:bg-euphoria-aqua/90 text-neutral-950 font-semibold text-xs h-8 gap-1 cursor-pointer"
+                >
+                  <Plus className="size-3.5" />
+                  Add Discipline
+                </Button>
               </div>
             </div>
 

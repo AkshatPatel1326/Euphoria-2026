@@ -17,6 +17,8 @@ import type {
   Team,
   TeamMember,
   Payment,
+  EventOption,
+  RegistrationOption,
 } from "../../generated/prisma/client";
 
 export interface ApiResponse<T = unknown> {
@@ -116,6 +118,7 @@ export interface EventDetail extends Event {
   activeRegistrationsCount?: number;
   facultyCoordinators?: CoordinatorItem[];
   studentCoordinators?: CoordinatorItem[];
+  options?: EventOption[];
 }
 
 export interface ScheduleWithEvent extends Schedule {
@@ -170,6 +173,8 @@ export interface CreateRegistrationInput {
   verificationToken?: string;
   // Festival Pass ID for Standup Comedy discount
   festivalPassId?: string;
+  // Selected Event Options / Disciplines (e.g. Power Lifting categories)
+  selectedOptionIds?: string[];
 }
 
 export interface PaymentSimulationInput {
@@ -229,12 +234,28 @@ export interface UpdateEventContentInput {
   studentCoordinators?: CoordinatorItem[] | null;
   eventFamily?: string | null;
   stage?: string | null;
+  allowMultipleOptions?: boolean;
 }
 
 export interface RegistrationDetail extends Registration {
   event: Event & { category?: Category };
   team?: (Team & { members: TeamMember[] }) | null;
   payment?: Payment | null;
+  selectedOptions?: RegistrationOption[];
+}
+
+export interface CreateEventOptionInput {
+  name: string;
+  price: number;
+  isActive?: boolean;
+  displayOrder?: number;
+}
+
+export interface UpdateEventOptionInput {
+  name?: string;
+  price?: number;
+  isActive?: boolean;
+  displayOrder?: number;
 }
 
 export interface PassRecipientInput {

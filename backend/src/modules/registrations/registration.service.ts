@@ -438,6 +438,69 @@ export class RegistrationService {
         finalPayableFee = 49;
       }
 
+      // 8b. Handle Event Options / Disciplines pricing and validation
+      const eventRule = await tx.event.findUnique({
+        where: { id: eventLock.id },
+        select: { allowMultipleOptions: true },
+      });
+      const allowMultiple = eventRule?.allowMultipleOptions ?? true;
+
+      const activeEventOptions = await tx.eventOption.findMany({
+        where: { eventId: eventLock.id, isActive: true },
+        orderBy: { displayOrder: "asc" },
+      });
+
+      const chosenOptions: typeof activeEventOptions = [];
+
+      if (activeEventOptions.length > 0) {
+        // Disciplines are defined for this event: at least one selection is mandatory
+        if (
+          !input.selectedOptionIds ||
+          !Array.isArray(input.selectedOptionIds) ||
+          input.selectedOptionIds.length === 0
+        ) {
+          throw new HttpError("Please select at least one category/discipline for this event", 400);
+        }
+
+        const uniqueSelectedIds = Array.from(
+          new Set(input.selectedOptionIds.map((id) => String(id).trim()))
+        );
+
+        if (!allowMultiple && uniqueSelectedIds.length > 1) {
+          throw new HttpError("Only one category/discipline can be selected for this event", 400);
+        }
+
+        const activeOptionMap = new Map(activeEventOptions.map((opt) => [opt.id, opt]));
+        for (const optId of uniqueSelectedIds) {
+          const matched = activeOptionMap.get(optId);
+          if (!matched) {
+            const optionInDb = await tx.eventOption.findUnique({
+              where: { id: optId },
+            });
+            if (!optionInDb || optionInDb.eventId !== eventLock.id) {
+              throw new HttpError("Invalid option selected: option does not belong to this event", 400);
+            }
+            if (!optionInDb.isActive) {
+              throw new HttpError(`Option '${optionInDb.name}' is currently inactive`, 400);
+            }
+            throw new HttpError("Invalid option selected", 400);
+          }
+          chosenOptions.push(matched);
+        }
+
+        // Authoritatively sum prices strictly from database records
+        finalPayableFee = chosenOptions.reduce((sum, opt) => sum + opt.price, 0);
+      } else {
+        // Event does not have options: reject if unexpected option IDs were supplied
+        if (
+          input.selectedOptionIds &&
+          Array.isArray(input.selectedOptionIds) &&
+          input.selectedOptionIds.length > 0
+        ) {
+          throw new HttpError("This event does not support category/discipline selection", 400);
+        }
+      }
+
       // 9. Generate unique registration number with duplicate protection
       let registrationNumber = generateRegistrationNumber();
       let regIdAttempts = 0;
@@ -478,6 +541,17 @@ export class RegistrationService {
           confirmationEmailSentAt: isFreeEvent ? new Date() : null,
           appliedPassId: appliedPassNumber,
           discountAmount: passDiscountAmount,
+          ...(chosenOptions.length > 0
+            ? {
+                selectedOptions: {
+                  create: chosenOptions.map((opt) => ({
+                    optionId: opt.id,
+                    name: opt.name,
+                    price: opt.price,
+                  })),
+                },
+              }
+            : {}),
         },
       });
 
@@ -538,6 +612,7 @@ export class RegistrationService {
             },
           },
           payment: true,
+          selectedOptions: true,
         },
       });
 
@@ -590,6 +665,7 @@ export class RegistrationService {
           },
         },
         payment: true,
+        selectedOptions: true,
       },
       orderBy: { createdAt: "desc" },
     });
@@ -617,6 +693,7 @@ export class RegistrationService {
           },
         },
         payment: true,
+        selectedOptions: true,
       },
       orderBy: { createdAt: "desc" },
     });
@@ -645,6 +722,7 @@ export class RegistrationService {
           },
         },
         payment: true,
+        selectedOptions: true,
       },
     });
 
@@ -728,6 +806,7 @@ export class RegistrationService {
           },
         },
         payment: true,
+        selectedOptions: true,
       },
       orderBy: { createdAt: "desc" },
     });
@@ -786,6 +865,7 @@ export class RegistrationService {
             },
           },
           payment: true,
+          selectedOptions: true,
         },
       });
 

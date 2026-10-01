@@ -152,3 +152,105 @@ export const updateEventHandler = async (
   }
 };
 
+/**
+ * Controller retrieving event options / disciplines
+ * GET /api/events/:id/options
+ */
+export const getEventOptionsHandler = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const id = req.params.id as string;
+    const includeInactive = req.query.includeInactive === "true";
+    const options = await EventService.getEventOptions(id, includeInactive);
+
+    res.status(200).json({
+      status: "success",
+      data: { options },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Controller creating an event option / discipline
+ * POST /api/events/:id/options
+ */
+export const createEventOptionHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      throw new HttpError("Authentication required", 401);
+    }
+    const id = req.params.id as string;
+    const option = await EventService.createEventOption(id, req.body, req.user);
+
+    res.status(201).json({
+      status: "success",
+      message: `Option '${option.name}' created successfully`,
+      data: { option },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Controller updating an event option / discipline
+ * PATCH /api/events/:id/options/:optionId
+ */
+export const updateEventOptionHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      throw new HttpError("Authentication required", 401);
+    }
+    const id = req.params.id as string;
+    const optionId = req.params.optionId as string;
+    const option = await EventService.updateEventOption(id, optionId, req.body, req.user);
+
+    res.status(200).json({
+      status: "success",
+      message: `Option '${option.name}' updated successfully`,
+      data: { option },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Controller deleting an event option / discipline
+ * DELETE /api/events/:id/options/:optionId
+ */
+export const deleteEventOptionHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      throw new HttpError("Authentication required", 401);
+    }
+    const id = req.params.id as string;
+    const optionId = req.params.optionId as string;
+    await EventService.deleteEventOption(id, optionId, req.user);
+
+    res.status(200).json({
+      status: "success",
+      message: "Option deleted successfully",
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+

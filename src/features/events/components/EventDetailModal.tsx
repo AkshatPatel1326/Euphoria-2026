@@ -948,9 +948,23 @@ export function EventDetailModal({
                   {[
                     {
                       label: "Entry Fee",
-                      value: activeEvent.fee === 0 ? "Free" : `₹${activeEvent.fee.toLocaleString("en-IN")}`,
+                      value:
+                        activeEvent.options && activeEvent.options.length > 0
+                          ? `₹${activeEvent.fee.toLocaleString("en-IN")} / category`
+                          : activeEvent.fee === 0
+                          ? "Free"
+                          : `₹${activeEvent.fee.toLocaleString("en-IN")}`,
                       isFee: true,
                     },
+                    ...(activeEvent.options && activeEvent.options.length > 0
+                      ? [
+                          {
+                            label: "Categories",
+                            isOptions: true,
+                            optionsList: activeEvent.options.filter((o) => o.isActive),
+                          },
+                        ]
+                      : []),
                     { label: "Date", value: activeEvent.date },
                     { label: "Day", value: activeEvent.day || deriveDayFromDate(activeEvent.date) },
                     { label: "Time", value: activeEvent.time },
@@ -970,13 +984,16 @@ export function EventDetailModal({
                       isCoordinator: true,
                     },
                   ]
-                    .filter((item) => {
+                    .filter((item: any) => {
+                      if (item.isOptions) {
+                        return item.optionsList && item.optionsList.length > 0;
+                      }
                       if (item.isCoordinator) {
                         return (item.coordinators && item.coordinators.length > 0) || (item.value && item.value !== "TBA" && item.value !== "NA");
                       }
                       return item.value && item.value !== "TBA" && item.value !== "NA";
                     })
-                    .map((item) => (
+                    .map((item: any) => (
                     <div
                       key={item.label}
                       className="flex items-start gap-3 text-sm"
@@ -984,7 +1001,21 @@ export function EventDetailModal({
                       <span className="text-white/55 w-28 sm:w-36 shrink-0 text-xs sm:text-sm">
                         {item.label}
                       </span>
-                      {item.isCoordinator ? (
+                      {item.isOptions ? (
+                        <div className="flex flex-col gap-1.5 min-w-0 flex-1">
+                          {item.optionsList?.map((opt: any) => (
+                            <span
+                              key={opt.id}
+                              className="text-xs sm:text-sm text-white/80 flex items-center gap-1.5"
+                            >
+                              <span className="text-euphoria-aqua font-bold">•</span>
+                              <span className="text-white/90 font-medium">{opt.name}</span>
+                              <span className="text-white/30">—</span>
+                              <span className="text-euphoria-aqua font-semibold">₹{opt.price.toLocaleString("en-IN")}</span>
+                            </span>
+                          ))}
+                        </div>
+                      ) : item.isCoordinator ? (
                         <div className="flex flex-col gap-1 min-w-0 flex-1">
                           {getCoordinatorList(item.coordinators, item.value).map((coordinator, idx) => (
                             <span

@@ -4,6 +4,10 @@ import {
   getEventByIdOrSlugHandler,
   updateEventRegistrationStatusHandler,
   updateEventHandler,
+  getEventOptionsHandler,
+  createEventOptionHandler,
+  updateEventOptionHandler,
+  deleteEventOptionHandler,
 } from "./event.controller";
 import { getEventRegistrationsHandler } from "../registrations/registration.controller";
 import { requireAuth, requireRole } from "../../middleware/authMiddleware";
@@ -24,6 +28,49 @@ router.get("/", getEventsHandler);
  * @access  Public
  */
 router.get("/:idOrSlug", getEventByIdOrSlugHandler);
+
+/**
+ * @route   GET /api/events/:id/options
+ * @desc    Get all options/disciplines for an event
+ * @access  Public
+ */
+router.get("/:id/options", getEventOptionsHandler);
+
+/**
+ * @route   POST /api/events/:id/options
+ * @desc    Create a new option/discipline for an event
+ * @access  Admin or assigned Organizer
+ */
+router.post(
+  "/:id/options",
+  requireAuth,
+  requireRole(Role.ADMIN, Role.ORGANIZER),
+  createEventOptionHandler
+);
+
+/**
+ * @route   PATCH /api/events/:id/options/:optionId
+ * @desc    Update an option/discipline
+ * @access  Admin or assigned Organizer
+ */
+router.patch(
+  "/:id/options/:optionId",
+  requireAuth,
+  requireRole(Role.ADMIN, Role.ORGANIZER),
+  updateEventOptionHandler
+);
+
+/**
+ * @route   DELETE /api/events/:id/options/:optionId
+ * @desc    Delete an option/discipline
+ * @access  Admin or assigned Organizer
+ */
+router.delete(
+  "/:id/options/:optionId",
+  requireAuth,
+  requireRole(Role.ADMIN, Role.ORGANIZER),
+  deleteEventOptionHandler
+);
 
 /**
  * @route   PATCH /api/events/:id

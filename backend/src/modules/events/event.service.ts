@@ -6,6 +6,7 @@ import {
   Role,
   type Event,
   Prisma,
+  type EventOption,
 } from "../../../generated/prisma/client";
 import { HttpError } from "../../lib/errors";
 import type {
@@ -14,6 +15,8 @@ import type {
   JwtUserPayload,
   UpdateEventContentInput,
   CoordinatorItem,
+  CreateEventOptionInput,
+  UpdateEventOptionInput,
 } from "../../types";
 
 /**
@@ -206,6 +209,11 @@ export class EventService {
       where,
       include: {
         category: true,
+        options: {
+          orderBy: {
+            displayOrder: "asc",
+          },
+        },
         _count: {
           select: {
             registrations: {
@@ -254,6 +262,11 @@ export class EventService {
       },
       include: {
         category: true,
+        options: {
+          orderBy: {
+            displayOrder: "asc",
+          },
+        },
         schedules: {
           orderBy: {
             date: "asc",
@@ -564,12 +577,24 @@ export class EventService {
           : null;
       }
 
+      if (params.allowMultipleOptions !== undefined) {
+        if (typeof params.allowMultipleOptions !== "boolean") {
+          throw new HttpError("allowMultipleOptions must be a boolean", 400);
+        }
+        updateData.allowMultipleOptions = params.allowMultipleOptions;
+      }
+
       // 4. Update the event in database
       const updatedEvent = await tx.event.update({
         where: { id: trimmedId },
         data: updateData,
         include: {
           category: true,
+          options: {
+            orderBy: {
+              displayOrder: "asc",
+            },
+          },
           _count: {
             select: {
               registrations: {
@@ -592,6 +617,169 @@ export class EventService {
         studentCoordinators: parseCoordinatorString(updatedEvent.studentCoordinator),
       } as EventDetail;
     });
+  }
+
+  /**
+   * Retrieves active or all options for an event.
+   */
+  public static async getEventOptions(
+    eventId: string,
+    includeInactive = false
+  ): Promise<EventOption[]> {
+    if (!eventId || !eventId.trim()) {
+      throw new HttpError("Event ID is required", 400);
+    }
+    const where: Prisma.EventOptionWhereInput = { eventId: eventId.trim() };
+    if (!includeInactive) {
+      where.isActive = true;
+    }
+    return prisma.eventOption.findMany({
+      where,
+      orderBy: { displayOrder: "asc" },
+    });
+  }
+
+  /**
+   * Creates a new option for an event.
+   * RBAC: ADMIN or assigned ORGANIZER.
+   */
+  public static async createEventOption(
+    eventId: string,
+    input: CreateEventOptionInput,
+    currentUser?: JwtUserPayload
+  ): Promise<EventOption> {
+    if (!eventId || !eventId.trim()) {
+      throw new HttpError("Event ID is required", 400);
+    }
+    const trimmedEventId = eventId.trim();
+
+    const event = await prisma.event.findUnique({
+      where: { id: trimmedEventId },
+      select: { id: true, organizerId: true },
+    });
+
+    if (!event) {
+      throw new HttpError("Event not found", 404);
+    }
+
+    if (currentUser && currentUser.role !== Role.ADMIN) {
+      if (currentUser.role !== Role.ORGANIZER || event.organizerId !== currentUser.id) {
+        throw new HttpError("You do not have permission to manage options for this event", 403);
+      }
+    }
+
+    if (!input.name || !input.name.trim()) {
+      throw new HttpError("Option name is required", 400);
+    }
+    if (typeof input.price !== "number" || isNaN(input.price) || input.price < 0) {
+      throw new HttpError("Option price must be a non-negative number", 400);
+    }
+
+    const count = await prisma.eventOption.count({ where: { eventId: trimmedEventId } });
+
+    return prisma.eventOption.create({
+      data: {
+        eventId: trimmedEventId,
+        name: input.name.trim(),
+        price: input.price,
+        isActive: input.isActive ?? true,
+        displayOrder: input.displayOrder ?? count,
+      },
+    });
+  }
+
+  /**
+   * Updates an existing option for an event.
+   * RBAC: ADMIN or assigned ORGANIZER.
+   */
+  public static async updateEventOption(
+    eventId: string,
+    optionId: string,
+    input: UpdateEventOptionInput,
+    currentUser?: JwtUserPayload
+  ): Promise<EventOption> {
+    if (!eventId || !eventId.trim() || !optionId || !optionId.trim()) {
+      throw new HttpError("Event ID and Option ID are required", 400);
+    }
+    const trimmedEventId = eventId.trim();
+    const trimmedOptionId = optionId.trim();
+
+    const existing = await prisma.eventOption.findFirst({
+      where: { id: trimmedOptionId, eventId: trimmedEventId },
+      include: { event: { select: { organizerId: true } } },
+    });
+
+    if (!existing) {
+      throw new HttpError("Event option not found", 404);
+    }
+
+    if (currentUser && currentUser.role !== Role.ADMIN) {
+      if (currentUser.role !== Role.ORGANIZER || existing.event.organizerId !== currentUser.id) {
+        throw new HttpError("You do not have permission to manage options for this event", 403);
+      }
+    }
+
+    const data: Prisma.EventOptionUpdateInput = {};
+    if (input.name !== undefined) {
+      if (!input.name.trim()) {
+        throw new HttpError("Option name cannot be empty", 400);
+      }
+      data.name = input.name.trim();
+    }
+    if (input.price !== undefined) {
+      if (typeof input.price !== "number" || isNaN(input.price) || input.price < 0) {
+        throw new HttpError("Option price must be a non-negative number", 400);
+      }
+      data.price = input.price;
+    }
+    if (input.isActive !== undefined) {
+      data.isActive = Boolean(input.isActive);
+    }
+    if (input.displayOrder !== undefined) {
+      data.displayOrder = input.displayOrder;
+    }
+
+    return prisma.eventOption.update({
+      where: { id: trimmedOptionId },
+      data,
+    });
+  }
+
+  /**
+   * Deletes an option for an event.
+   * RBAC: ADMIN or assigned ORGANIZER.
+   */
+  public static async deleteEventOption(
+    eventId: string,
+    optionId: string,
+    currentUser?: JwtUserPayload
+  ): Promise<{ success: boolean }> {
+    if (!eventId || !eventId.trim() || !optionId || !optionId.trim()) {
+      throw new HttpError("Event ID and Option ID are required", 400);
+    }
+    const trimmedEventId = eventId.trim();
+    const trimmedOptionId = optionId.trim();
+
+    const existing = await prisma.eventOption.findFirst({
+      where: { id: trimmedOptionId, eventId: trimmedEventId },
+      include: { event: { select: { organizerId: true } } },
+    });
+
+    if (!existing) {
+      throw new HttpError("Event option not found", 404);
+    }
+
+    if (currentUser && currentUser.role !== Role.ADMIN) {
+      if (currentUser.role !== Role.ORGANIZER || existing.event.organizerId !== currentUser.id) {
+        throw new HttpError("You do not have permission to manage options for this event", 403);
+      }
+    }
+
+    await prisma.eventOption.delete({
+      where: { id: trimmedOptionId },
+    });
+
+    return { success: true };
   }
 }
 

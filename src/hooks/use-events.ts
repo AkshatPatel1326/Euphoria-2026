@@ -54,6 +54,15 @@ interface BackendEvent {
   eventFamily?: string | null;
   stage?: string | null;
   variant?: string | null;
+  options?: Array<{
+    id: string;
+    eventId: string;
+    name: string;
+    price: number;
+    isActive: boolean;
+    displayOrder: number;
+  }>;
+  allowMultipleOptions?: boolean;
 }
 
 interface EventsResponse {
@@ -308,7 +317,12 @@ function mapBackendEvent(e: BackendEvent): EuphoriaEvent | null {
       minTeamSize: e.minTeamSize,
       maxTeamSize: e.maxTeamSize,
       registrationOpen: e.registrationOpen,
-      registrationFee: fee === 0 ? "Free" : `₹${fee.toLocaleString("en-IN")}`,
+      registrationFee:
+        e.options && e.options.length > 0
+          ? `₹${fee.toLocaleString("en-IN")} / category`
+          : fee === 0
+          ? "Free"
+          : `₹${fee.toLocaleString("en-IN")}`,
       date: e.date ?? "TBA",
       day: calculatedDay,
       time: e.time ?? "TBA",
@@ -332,6 +346,8 @@ function mapBackendEvent(e: BackendEvent): EuphoriaEvent | null {
       capacity: e.capacity ?? undefined,
       activeRegistrationsCount: e.activeRegistrationsCount ?? undefined,
       status: (e.status as "DRAFT" | "PUBLISHED" | "COMPLETED" | "CANCELLED") ?? undefined,
+      options: e.options,
+      allowMultipleOptions: e.allowMultipleOptions,
     };
   }
 
@@ -357,7 +373,12 @@ function mapBackendEvent(e: BackendEvent): EuphoriaEvent | null {
     minTeamSize: e.minTeamSize,
     maxTeamSize: e.maxTeamSize,
     registrationOpen: e.registrationOpen,
-    registrationFee: e.fee === 0 ? "Free" : `₹${e.fee.toLocaleString("en-IN")}`,
+    registrationFee:
+      e.options && e.options.length > 0
+        ? `₹${e.fee.toLocaleString("en-IN")} / category`
+        : e.fee === 0
+        ? "Free"
+        : `₹${e.fee.toLocaleString("en-IN")}`,
     date: e.date ?? "TBA",
     day: calculatedDay,
     time: e.time ?? "TBA",
@@ -382,6 +403,8 @@ function mapBackendEvent(e: BackendEvent): EuphoriaEvent | null {
     eventFamily: eventFamily ?? undefined,
     stage: stage ?? undefined,
     variant: variant ?? undefined,
+    options: e.options,
+    allowMultipleOptions: e.allowMultipleOptions,
   };
 }
 

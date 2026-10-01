@@ -285,13 +285,39 @@ export function RegistrationDetailModal({
               <div>
                 <span className="text-xs text-white/50 block">Event Fee</span>
                 <span className="font-semibold text-white text-xs">
-                  {registration.event.fee > 0 ? `₹${registration.event.fee}` : "Free"}
+                  {registration.selectedOptions && registration.selectedOptions.length > 0
+                    ? `₹${registration.selectedOptions.reduce((acc, opt) => acc + opt.price, 0)} (${registration.selectedOptions.length} discipline${registration.selectedOptions.length > 1 ? "s" : ""})`
+                    : registration.event.fee > 0
+                    ? `₹${registration.event.fee}`
+                    : "Free"}
                 </span>
               </div>
               {registration.event.venue && (
                 <div className="sm:col-span-2">
                   <span className="text-xs text-white/50 block">Venue</span>
                   <span className="text-xs text-white/80">{registration.event.venue}</span>
+                </div>
+              )}
+              {registration.selectedOptions && registration.selectedOptions.length > 0 && (
+                <div className="sm:col-span-2 bg-euphoria-purple/10 border border-euphoria-purple/20 p-3 rounded-xl space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-white/90">
+                      Selected Categories / Disciplines ({registration.selectedOptions.length})
+                    </span>
+                    <span className="font-mono text-xs font-bold text-euphoria-aqua">
+                      Total: ₹{registration.selectedOptions.reduce((acc, opt) => acc + opt.price, 0)}
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {registration.selectedOptions.map((opt) => (
+                      <Badge
+                        key={opt.id}
+                        className="bg-euphoria-purple/20 text-white border border-euphoria-purple/40 text-xs px-2.5 py-1 font-medium"
+                      >
+                        {opt.name} — ₹{opt.price}
+                      </Badge>
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
@@ -368,7 +394,10 @@ export function RegistrationDetailModal({
               <div>
                 <span className="text-xs text-white/50 block">Amount</span>
                 <span className="text-base font-bold text-emerald-400">
-                  ₹{registration.payment?.amount ?? registration.event.fee}
+                  ₹{registration.payment?.amount ??
+                    (registration.selectedOptions && registration.selectedOptions.length > 0
+                      ? registration.selectedOptions.reduce((acc, opt) => acc + opt.price, 0)
+                      : registration.event.fee)}
                 </span>
               </div>
               <div>

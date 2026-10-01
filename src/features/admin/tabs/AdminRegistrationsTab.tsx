@@ -263,6 +263,7 @@ export function AdminRegistrationsTab({
         "City",
         "Event Name",
         "Event Category",
+        "Selected Disciplines",
         "Registration Type",
         "Team Name",
         "Team Members",
@@ -282,6 +283,12 @@ export function AdminRegistrationsTab({
 
       const rows = data.map((r) => {
         const teamMembers = r.team?.members.map((m) => `${m.fullName} (${m.email})`).join("; ") || "";
+        const selectedDisciplines = r.selectedOptions?.map((o) => o.name).join(", ") || "";
+        const calcAmount = r.payment?.amount ??
+          (r.selectedOptions && r.selectedOptions.length > 0
+            ? r.selectedOptions.reduce((acc, opt) => acc + opt.price, 0)
+            : r.event?.fee ?? 0);
+
         return [
           escapeCSV(r.registrationNumber),
           escapeCSV(r.fullName),
@@ -298,12 +305,13 @@ export function AdminRegistrationsTab({
           escapeCSV(r.city || ""),
           escapeCSV(r.event?.name || ""),
           escapeCSV(r.event?.category?.name || ""),
+          escapeCSV(selectedDisciplines),
           escapeCSV(r.event?.registrationType || ""),
           escapeCSV(r.team?.name || ""),
           escapeCSV(teamMembers),
           escapeCSV(r.status),
           escapeCSV(r.payment?.status || "UNPAID"),
-          escapeCSV(r.payment?.amount ?? r.event?.fee ?? 0),
+          escapeCSV(calcAmount),
           escapeCSV(r.payment?.transactionId || ""),
           escapeCSV(r.payment?.gatewayReference || ""),
           escapeCSV(new Date(r.createdAt).toISOString()),
@@ -774,6 +782,18 @@ export function AdminRegistrationsTab({
                       <span className="text-[10px] uppercase font-semibold text-white/40 block">Event</span>
                       <p className="font-medium text-white truncate">{reg.event.name}</p>
                       <p className="text-[11px] text-white/60 truncate">{reg.event.category?.name || "General"}</p>
+                      {reg.selectedOptions && reg.selectedOptions.length > 0 && (
+                        <div className="flex flex-wrap gap-1 mt-1">
+                          {reg.selectedOptions.map((opt) => (
+                            <span
+                              key={opt.id}
+                              className="inline-block px-1.5 py-0.5 rounded text-[10px] bg-euphoria-purple/20 text-white border border-euphoria-purple/30 truncate"
+                            >
+                              {opt.name}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
                     <div>
                       <span className="text-[10px] uppercase font-semibold text-white/40 block">College</span>
@@ -785,7 +805,15 @@ export function AdminRegistrationsTab({
                   {/* Footer Row: Payment, Date & Actions */}
                   <div className="flex items-center justify-between pt-1 gap-2">
                     <div className="space-y-0.5">
-                      <div>{renderPaymentBadge(reg.payment?.status, reg.payment?.amount ?? reg.event.fee)}</div>
+                      <div>
+                        {renderPaymentBadge(
+                          reg.payment?.status,
+                          reg.payment?.amount ??
+                            (reg.selectedOptions && reg.selectedOptions.length > 0
+                              ? reg.selectedOptions.reduce((acc, opt) => acc + opt.price, 0)
+                              : reg.event.fee)
+                        )}
+                      </div>
                       {(reg.event.id === "cultural-12" ||
                         reg.event.name?.toLowerCase().includes("standup comedy") ||
                         reg.event.name?.toLowerCase().includes("pankaj")) && (
@@ -960,11 +988,23 @@ export function AdminRegistrationsTab({
 
                       {/* Event */}
                       <TableCell>
-                        <div className="space-y-0.5 max-w-[180px]">
+                        <div className="space-y-0.5 max-w-[200px]">
                           <p className="font-medium text-white truncate">{reg.event.name}</p>
                           <p className="text-[11px] text-white/60 truncate">
                             {reg.event.category?.name || "General"}
                           </p>
+                          {reg.selectedOptions && reg.selectedOptions.length > 0 && (
+                            <div className="flex flex-wrap gap-1 mt-1">
+                              {reg.selectedOptions.map((opt) => (
+                                <span
+                                  key={opt.id}
+                                  className="inline-block px-1.5 py-0.5 rounded text-[10px] bg-euphoria-purple/20 text-white border border-euphoria-purple/30 truncate"
+                                >
+                                  {opt.name}
+                                </span>
+                              ))}
+                            </div>
+                          )}
                         </div>
                       </TableCell>
 
@@ -986,7 +1026,13 @@ export function AdminRegistrationsTab({
                       {/* Payment */}
                       <TableCell className="whitespace-nowrap">
                         <div className="space-y-1">
-                          {renderPaymentBadge(reg.payment?.status, reg.payment?.amount ?? reg.event.fee)}
+                          {renderPaymentBadge(
+                            reg.payment?.status,
+                            reg.payment?.amount ??
+                              (reg.selectedOptions && reg.selectedOptions.length > 0
+                                ? reg.selectedOptions.reduce((acc, opt) => acc + opt.price, 0)
+                                : reg.event.fee)
+                          )}
                           {(reg.event.id === "cultural-12" ||
                             reg.event.name?.toLowerCase().includes("standup comedy") ||
                             reg.event.name?.toLowerCase().includes("pankaj")) && (

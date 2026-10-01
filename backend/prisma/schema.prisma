@@ -187,10 +187,14 @@ model Event {
   eventFamily String?
   stage       String? // "audition" | "main"
 
+  // Option selection rules (for multi-discipline events like Power Lifting)
+  allowMultipleOptions Boolean @default(true)
+
   // Relations
   schedules     Schedule[]
   registrations Registration[]
   teams         Team[]
+  options       EventOption[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -198,6 +202,47 @@ model Event {
   @@index([categoryId])
   @@index([status])
   @@index([registrationOpen])
+}
+
+// ─────────────────────────────────────────────────────────────
+// EVENT OPTIONS / DISCIPLINES
+// ─────────────────────────────────────────────────────────────
+
+model EventOption {
+  id           String   @id @default(cuid())
+  eventId      String
+  event        Event    @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  name         String   // e.g. "Bench Press", "Squat", "Deadlift"
+  price        Float    @default(0) // In INR
+  isActive     Boolean  @default(true)
+  displayOrder Int      @default(0)
+
+  registrations RegistrationOption[]
+
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([eventId])
+  @@index([isActive])
+  @@index([displayOrder])
+}
+
+model RegistrationOption {
+  id             String      @id @default(cuid())
+  registrationId String
+  registration   Registration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+  optionId       String
+  option         EventOption  @relation(fields: [optionId], references: [id], onDelete: Restrict)
+
+  name           String
+  price          Float
+
+  createdAt      DateTime    @default(now())
+
+  @@unique([registrationId, optionId])
+  @@index([registrationId])
+  @@index([optionId])
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -325,6 +370,9 @@ model Registration {
 
   // Payment transaction
   payment Payment?
+
+  // Selected options/disciplines (e.g. for Power Lifting Bench Press, Squat, Deadlift)
+  selectedOptions RegistrationOption[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

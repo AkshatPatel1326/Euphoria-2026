@@ -9,6 +9,15 @@ export interface CoordinatorItem {
   phone: string;
 }
 
+export interface EventOption {
+  id: string;
+  eventId: string;
+  name: string;
+  price: number;
+  isActive: boolean;
+  displayOrder?: number;
+}
+
 export interface EuphoriaEvent {
   id: string;
   name: string;
@@ -46,6 +55,10 @@ export interface EuphoriaEvent {
   capacity?: number;
   activeRegistrationsCount?: number;
   status?: "DRAFT" | "PUBLISHED" | "COMPLETED" | "CANCELLED";
+
+  /* ── Event Options / Disciplines (e.g. Power Lifting) ── */
+  options?: EventOption[];
+  allowMultipleOptions?: boolean;
 }
 
 export interface RegistrationPayload {

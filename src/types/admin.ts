@@ -27,6 +27,26 @@ export interface CoordinatorItem {
   phone: string;
 }
 
+export interface EventOption {
+  id: string;
+  eventId: string;
+  name: string;
+  price: number;
+  isActive: boolean;
+  displayOrder?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface RegistrationOption {
+  id: string;
+  registrationId: string;
+  optionId: string;
+  name: string;
+  price: number;
+  createdAt?: string;
+}
+
 export interface AdminEvent {
   id: string;
   name: string;
@@ -57,6 +77,8 @@ export interface AdminEvent {
   registrationOpen: boolean;
   capacity?: number | null;
   activeRegistrationsCount?: number;
+  options?: EventOption[];
+  allowMultipleOptions?: boolean;
 }
 
 export interface TeamMember {
@@ -117,6 +139,7 @@ export interface AdminRegistration {
   isEmailVerified: boolean;
   emailVerifiedAt?: string | null;
   payment?: AdminPayment | null;
+  selectedOptions?: RegistrationOption[];
   createdAt: string;
   updatedAt: string;
 }

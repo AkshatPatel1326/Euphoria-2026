@@ -237,8 +237,27 @@ export function RegistrationFlow({
   const [passCouponError, setPassCouponError] = useState<string | null>(null);
   const [passCouponSuccess, setPassCouponSuccess] = useState<string | null>(null);
 
-  /* Use centralized event.fee — no string parsing; ₹49 if Festival Pass applied for Standup Comedy */
-  const amount = isStandupComedy && appliedPassId ? 49 : event.fee;
+  // Event Options / Disciplines state
+  const activeOptions = useMemo(() => {
+    return event.options?.filter((o) => o.isActive) || [];
+  }, [event.options]);
+  const hasOptions = activeOptions.length > 0;
+  const allowMultiple = event.allowMultipleOptions ?? true;
+  const [selectedOptionIds, setSelectedOptionIds] = useState<string[]>([]);
+
+  const optionsAmount = useMemo(() => {
+    if (!hasOptions) return 0;
+    return activeOptions
+      .filter((o) => selectedOptionIds.includes(o.id))
+      .reduce((sum, o) => sum + o.price, 0);
+  }, [hasOptions, activeOptions, selectedOptionIds]);
+
+  /* Use options sum if event has options; otherwise centralized event.fee (or Standup discount) */
+  const amount = hasOptions
+    ? optionsAmount
+    : isStandupComedy && appliedPassId
+    ? 49
+    : event.fee;
   const team = isTeamEvent(event);
 
   const handleApplyFestivalPass = useCallback(async () => {
@@ -388,6 +407,15 @@ export function RegistrationFlow({
   const validate = useCallback((): boolean => {
     const errs: Record<string, string> = {};
 
+    if (step === "summary") {
+      if (hasOptions && selectedOptionIds.length === 0) {
+        errs.selectedOptions = "Please select at least one category/discipline to continue.";
+      }
+      if (hasOptions && !allowMultiple && selectedOptionIds.length > 1) {
+        errs.selectedOptions = "Only one category/discipline can be selected for this event.";
+      }
+    }
+
     if (step === "type" && !participantType) {
       errs.participantType = "Please select a participant type";
     }
@@ -423,7 +451,7 @@ export function RegistrationFlow({
 
     setErrors(errs);
     return Object.keys(errs).length === 0;
-  }, [step, participantType, details, team, teamName, paymentMethod]);
+  }, [step, hasOptions, selectedOptionIds, allowMultiple, participantType, details, team, teamName, paymentMethod]);
 
   const next = useCallback(async () => {
     if (!validate()) return;
@@ -480,6 +508,7 @@ export function RegistrationFlow({
             city: participantType === "general" ? details.city || undefined : undefined,
             paymentMethod: paymentMethod || undefined,
             festivalPassId: appliedPassId || undefined,
+            selectedOptionIds: selectedOptionIds.length > 0 ? selectedOptionIds : undefined,
           };
 
           if (team) {
@@ -583,6 +612,7 @@ export function RegistrationFlow({
     registrationId,
     paymentToken,
     sendOtp,
+    selectedOptionIds,
   ]);
 
   const prev = useCallback(() => {
@@ -776,7 +806,24 @@ export function RegistrationFlow({
         <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-5">
           <StepContainer step={step}>
             {step === "summary" && (
-              <SummaryStep event={event} amount={amount} team={team} />
+              <SummaryStep
+                event={event}
+                amount={amount}
+                team={team}
+                hasOptions={hasOptions}
+                activeOptions={activeOptions}
+                allowMultiple={allowMultiple}
+                selectedOptionIds={selectedOptionIds}
+                onSelectOptions={(ids) => {
+                  setSelectedOptionIds(ids);
+                  setErrors((prev) => {
+                    const next = { ...prev };
+                    delete next.selectedOptions;
+                    return next;
+                  });
+                }}
+                error={errors.selectedOptions}
+              />
             )}
             {step === "type" && (
               <TypeStep
@@ -819,6 +866,7 @@ export function RegistrationFlow({
                 details={details}
                 teamName={teamName}
                 team={team}
+                selectedOptions={activeOptions.filter((o) => selectedOptionIds.includes(o.id))}
                 isStandupComedy={isStandupComedy}
                 festivalPassInput={festivalPassInput}
                 setFestivalPassInput={setFestivalPassInput}
@@ -850,6 +898,7 @@ export function RegistrationFlow({
                 participantType={participantType!}
                 team={team}
                 teamName={teamName}
+                selectedOptions={activeOptions.filter((o) => selectedOptionIds.includes(o.id))}
                 onClose={onClose}
               />
             )}
@@ -982,10 +1031,22 @@ function SummaryStep({
   event,
   amount,
   team,
+  hasOptions,
+  activeOptions = [],
+  allowMultiple = true,
+  selectedOptionIds = [],
+  onSelectOptions,
+  error,
 }: {
   event: EuphoriaEvent;
   amount: number;
   team: boolean;
+  hasOptions?: boolean;
+  activeOptions?: Array<{ id: string; name: string; price: number }>;
+  allowMultiple?: boolean;
+  selectedOptionIds?: string[];
+  onSelectOptions?: (ids: string[]) => void;
+  error?: string;
 }) {
   return (
     <div className="space-y-6">
@@ -1012,7 +1073,17 @@ function SummaryStep({
       {/* Info grid */}
       <div className="grid grid-cols-2 gap-3">
         {[
-          { label: "Entry Fee", value: `₹${amount.toLocaleString("en-IN")}`, highlight: true },
+          {
+            label: "Entry Fee",
+            value: hasOptions
+              ? selectedOptionIds.length === 0
+                ? `₹${event.fee.toLocaleString("en-IN")} / category`
+                : `₹${amount.toLocaleString("en-IN")} (${selectedOptionIds.length} ${
+                    selectedOptionIds.length === 1 ? "category" : "categories"
+                  })`
+              : `₹${amount.toLocaleString("en-IN")}`,
+            highlight: true,
+          },
           { label: "Date", value: event.date },
           { label: "Venue", value: event.venue },
           { label: "Team Size", value: event.teamSize },
@@ -1042,6 +1113,70 @@ function SummaryStep({
             </div>
           ))}
       </div>
+
+      {/* Event Options / Disciplines Selection */}
+      {hasOptions && activeOptions.length > 0 && onSelectOptions && (
+        <div className="glass-card rounded-xl p-4 bg-white/[0.02] border border-white/[0.08] space-y-3">
+          <div className="flex items-center justify-between">
+            <p className="text-[10px] font-semibold tracking-[0.2em] uppercase text-euphoria-aqua">
+              {allowMultiple ? "Select Categories / Disciplines" : "Select Category / Discipline"}
+            </p>
+            <span className="text-[10px] text-white/40">
+              {allowMultiple ? "Multi-select enabled" : "Single selection"}
+            </span>
+          </div>
+
+          <div className="space-y-2">
+            {activeOptions.map((opt) => {
+              const isSelected = selectedOptionIds.includes(opt.id);
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => {
+                    if (allowMultiple) {
+                      if (isSelected) {
+                        onSelectOptions(selectedOptionIds.filter((id) => id !== opt.id));
+                      } else {
+                        onSelectOptions([...selectedOptionIds, opt.id]);
+                      }
+                    } else {
+                      onSelectOptions([opt.id]);
+                    }
+                  }}
+                  className={`w-full flex items-center justify-between p-3 rounded-lg border transition-all duration-200 cursor-pointer text-left ${
+                    isSelected
+                      ? "bg-euphoria-aqua/[0.12] border-euphoria-aqua/40 text-white shadow-sm shadow-euphoria-aqua/10"
+                      : "bg-white/[0.02] border-white/[0.06] text-white/70 hover:bg-white/[0.04] hover:text-white"
+                  }`}
+                >
+                  <div className="flex items-center gap-3">
+                    <div
+                      className={`size-4 ${
+                        allowMultiple ? "rounded" : "rounded-full"
+                      } border flex items-center justify-center transition-colors ${
+                        isSelected
+                          ? "bg-euphoria-aqua border-euphoria-aqua text-neutral-950"
+                          : "border-white/30 bg-transparent"
+                      }`}
+                    >
+                      {isSelected && <Check className="size-3 stroke-[3]" />}
+                    </div>
+                    <span className="text-xs sm:text-sm font-semibold text-white">
+                      {opt.name}
+                    </span>
+                  </div>
+                  <span className="text-xs sm:text-sm font-bold text-euphoria-aqua">
+                    ₹{opt.price.toLocaleString("en-IN")}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+
+          {error && <p className="text-xs text-red-400 mt-1">{error}</p>}
+        </div>
+      )}
 
       {team && (
         <div className="glass-card rounded-xl p-4 text-center space-y-2">
@@ -1457,6 +1592,7 @@ function ReviewStep({
   details,
   teamName,
   team,
+  selectedOptions,
   isStandupComedy,
   festivalPassInput,
   setFestivalPassInput,
@@ -1486,6 +1622,7 @@ function ReviewStep({
   };
   teamName: string;
   team: boolean;
+  selectedOptions?: Array<{ id: string; name: string; price: number }>;
   isStandupComedy?: boolean;
   festivalPassInput?: string;
   setFestivalPassInput?: (v: string) => void;
@@ -1517,6 +1654,14 @@ function ReviewStep({
         {[
           { label: "Event", value: event.name },
           { label: "Category", value: categoryLabel[event.category] },
+          ...(selectedOptions && selectedOptions.length > 0
+            ? [
+                {
+                  label: "Selected Disciplines",
+                  value: selectedOptions.map((o) => `${o.name} (₹${o.price})`).join(", "),
+                },
+              ]
+            : []),
           { label: "Participant Type", value: typeLabel },
           { label: team ? "Team Leader" : "Name", value: details.fullName },
           { label: "Email", value: details.email },
@@ -1828,6 +1973,7 @@ function SuccessStep({
   participantType,
   team,
   teamName,
+  selectedOptions,
   onClose,
 }: {
   event: EuphoriaEvent;
@@ -1836,6 +1982,7 @@ function SuccessStep({
   participantType: ParticipantCategory;
   team?: boolean;
   teamName?: string;
+  selectedOptions?: Array<{ id: string; name: string; price: number }>;
   onClose: () => void;
 }) {
   const typeLabel =
@@ -1891,6 +2038,14 @@ function SuccessStep({
           <span className="text-white/40">Event</span>
           <span className="text-white/70 text-right">{event.name}</span>
         </div>
+        {selectedOptions && selectedOptions.length > 0 && (
+          <div className="flex justify-between text-xs">
+            <span className="text-white/40">Disciplines</span>
+            <span className="text-euphoria-aqua text-right font-medium">
+              {selectedOptions.map((o) => o.name).join(", ")}
+            </span>
+          </div>
+        )}
         {team && teamName && (
           <div className="flex justify-between text-xs">
             <span className="text-white/40">Team Name</span>

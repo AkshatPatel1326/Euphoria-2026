@@ -279,6 +279,7 @@ export class AdminService {
           event: { include: { category: true } },
           team: { include: { members: true } },
           payment: true,
+          selectedOptions: true,
         },
         orderBy: { createdAt: "desc" },
         skip,
@@ -312,6 +313,7 @@ export class AdminService {
         event: { include: { category: true } },
         team: { include: { members: true } },
         payment: true,
+        selectedOptions: true,
       },
       orderBy: { createdAt: "desc" },
       take: 5000, // Safety cap to prevent memory exhaustion
