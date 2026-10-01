@@ -60,6 +60,8 @@ export const EVENT_RULEBOOK_URLS = {
     "https://docs.google.com/document/d/1L6c-lXCpGErqFulxCS47ZKtAMKc_pT8kltmwGFM6emc/edit?tab=t.0",
   bridgeMaking:
     "https://docs.google.com/document/d/1SvwF6TYiL5xubgLo18W3QZpQIj57tK-mNy-7sz4YeWw/edit?tab=t.0",
+  junkyardWars:
+    "https://docs.google.com/document/d/1gDlsCg6sNNimuBx-KpGfXuG4x_lv8JGVd_wJBSULJEg/edit?tab=t.0",
 } as const;
 
 /**
@@ -107,6 +109,7 @@ export const EVENT_ID_RULEBOOK_MAP: Record<string, string> = {
   "sci-8": EVENT_RULEBOOK_URLS.codingMania,
   "sci-9": EVENT_RULEBOOK_URLS.decoderSpyder,
   "sci-10": EVENT_RULEBOOK_URLS.bridgeMaking,
+  "sci-11": EVENT_RULEBOOK_URLS.junkyardWars,
 };
 
 export interface EventLike {
@@ -228,6 +231,9 @@ export function getRulebookUrl(event?: EventLike | null): string | null {
   }
   if (name.includes("bridge making") || name.includes("birdge making") || name.includes("bridge")) {
     return EVENT_RULEBOOK_URLS.bridgeMaking;
+  }
+  if (name.includes("junkyard wars") || name.includes("junkyard")) {
+    return EVENT_RULEBOOK_URLS.junkyardWars;
   }
 
   return null;
