@@ -14,6 +14,8 @@ import { HttpError } from "../../lib/errors";
 import { VerificationService } from "../verification/verification.service";
 import { emailService } from "../verification/email.service";
 import { PaymentSimulationService } from "./payment-simulation.service";
+import { PassQrService } from "../passes/pass-qr.service";
+import { PassQrEmailService } from "../passes/pass-qr-email.service";
 import type {
   InitiatePaymentInput,
   InitiatePaymentResult,
@@ -880,6 +882,8 @@ export class EasebuzzService {
             where: { id: payment.passPurchaseId },
             data: { status: RegistrationStatus.CONFIRMED },
           });
+          // Auto-provision unique ticket numbers and QR tokens for all pass holders
+          await PassQrService.provisionPassHolders(payment.passPurchaseId, tx);
         }
       });
       console.log(`[EasebuzzService] Database confirmation: Payment marked SUCCESS, order confirmed for txnid=${txnid}`);
@@ -941,6 +945,9 @@ export class EasebuzzService {
               },
             });
             console.log(`[EasebuzzService] Pass confirmation email: SUCCESS for txnid=${txnid}`);
+
+            // STEP 9: Automatic Festival Pass QR Email Delivery Hook (Safe / Simulated when disabled)
+            await PassQrEmailService.automaticDeliveryHook(payment.passPurchase.id);
           } catch (err: any) {
             // Non-fatal for payment: log error, leave confirmationEmailSent false so it remains retryable
             console.error(

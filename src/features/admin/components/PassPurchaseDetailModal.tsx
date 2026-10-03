@@ -26,6 +26,7 @@ import {
   Users,
 } from "lucide-react";
 import { PaymentHistoryCard } from "./PaymentHistoryCard";
+import { PassHoldersQrSection } from "./PassHoldersQrSection";
 import { parsePaymentHistory, formatPaymentDateTime } from "@/lib/payment-history";
 
 interface PassPurchaseDetailModalProps {
@@ -248,65 +249,9 @@ export function PassPurchaseDetailModal({
             </div>
           </div>
 
-          {/* Pass Holders for Bulk Orders */}
-          {((purchase.holders && purchase.holders.length > 0) || purchase.quantity > 1) && (
-            <>
-              <Separator className="bg-white/[0.08]" />
-              <div>
-                <h4 className="text-xs font-semibold uppercase tracking-wider text-white/50 flex items-center gap-1.5 mb-2.5">
-                  <Users className="size-3.5 text-amber-400" /> Pass Holders ({purchase.quantity} Total)
-                </h4>
-                <div className="space-y-2 bg-white/[0.03] p-3.5 rounded-xl border border-white/[0.06]">
-                  {(purchase.holders && purchase.holders.length > 0
-                    ? purchase.holders.some((h) => h.holderIndex === 1)
-                      ? purchase.holders
-                      : [
-                          {
-                            id: "primary",
-                            holderIndex: 1,
-                            fullName: purchase.fullName,
-                            email: purchase.email,
-                            phone: purchase.phone,
-                          },
-                          ...purchase.holders,
-                        ]
-                    : [
-                        {
-                          id: "primary",
-                          holderIndex: 1,
-                          fullName: purchase.fullName,
-                          email: purchase.email,
-                          phone: purchase.phone,
-                        },
-                      ]
-                  ).map((holder, idx) => {
-                    const isPurchaser = holder.holderIndex === 1 || idx === 0;
-                    return (
-                      <div
-                        key={holder.id || idx}
-                        className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 p-2.5 rounded-lg bg-white/[0.02] border border-white/[0.04] text-xs"
-                      >
-                        <div>
-                          <span
-                            className={`text-[10px] uppercase font-bold mr-2 ${
-                              isPurchaser ? "text-amber-400" : "text-white/40"
-                            }`}
-                          >
-                            Pass {holder.holderIndex || idx + 1} {isPurchaser ? "(Purchaser)" : ""}
-                          </span>
-                          <span className="font-semibold text-white">{holder.fullName}</span>
-                        </div>
-                        <div className="flex items-center gap-3 text-white/60 text-[11px]">
-                          <span>{holder.email}</span>
-                          <span>{holder.phone}</span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            </>
-          )}
+          {/* Pass Holders & QR Management */}
+          <Separator className="bg-white/[0.08]" />
+          <PassHoldersQrSection purchase={purchase} isAdmin={isAdmin} />
 
           <Separator className="bg-white/[0.08]" />
 

@@ -8,34 +8,59 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-
 import { useAuth } from "@/hooks/use-auth";
-import { ArrowRight, Loader2, Mail, Lock } from "lucide-react";
+import { ArrowRight, Loader2, Mail, Lock, Shield, QrCode } from "lucide-react";
 import { Suspense, useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 
 interface AuthProps {
   redirectAfterAuth?: string;
+  portal?: "admin" | "scanner" | "general";
 }
 
-function resolveRedirectAfterAuth(
+/**
+ * Role-Authoritative Redirect Resolver.
+ * Guarantees that Admin credentials NEVER route to Scanner/Entry portal,
+ * and Entry Operator credentials NEVER route to Admin portal,
+ * even if stale returnTo query parameters exist from previous sessions.
+ */
+function resolveRedirectForRole(
+  role: string,
   returnTo: string | null,
-  fallback = "/dashboard",
-) {
-  if (returnTo?.startsWith("/") && !returnTo.startsWith("//")) {
+  portal: "admin" | "scanner" | "general"
+): string {
+  // 1. ADMIN / ORGANIZER role:
+  // Must ALWAYS be routed to Admin Portal (/admin).
+  // Only honors returnTo if it specifically targets an /admin route.
+  if (role === "ADMIN" || role === "ORGANIZER") {
+    if (returnTo && returnTo.startsWith("/admin") && !returnTo.startsWith("//")) {
+      return returnTo;
+    }
+    return "/admin";
+  }
+
+  // 2. ENTRY_OPERATOR role:
+  // Must ALWAYS be routed to Scanner / Entry Portal (/entry).
+  // Only honors returnTo if it targets /entry or /scanner.
+  if (role === "ENTRY_OPERATOR") {
+    if (returnTo && (returnTo.startsWith("/entry") || returnTo.startsWith("/scanner")) && !returnTo.startsWith("//")) {
+      return returnTo;
+    }
+    return "/entry";
+  }
+
+  // 3. Regular Participant / Student / User role:
+  // Must NEVER be sent to /admin or /entry
+  if (returnTo && !returnTo.startsWith("/admin") && !returnTo.startsWith("/entry") && !returnTo.startsWith("/scanner") && !returnTo.startsWith("//")) {
     return returnTo;
   }
-  return fallback;
+  return "/dashboard";
 }
 
-function Auth({ redirectAfterAuth }: AuthProps = {}) {
-  const { isLoading: authLoading, isAuthenticated, login } = useAuth();
+function Auth({ redirectAfterAuth, portal = "general" }: AuthProps = {}) {
+  const { user, isLoading: authLoading, isAuthenticated, login, adminLogin, scannerLogin } = useAuth();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const redirect = resolveRedirectAfterAuth(
-    searchParams.get("returnTo"),
-    redirectAfterAuth,
-  );
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -44,18 +69,52 @@ function Auth({ redirectAfterAuth }: AuthProps = {}) {
   const [password, setPassword] = useState("");
 
   useEffect(() => {
-    if (!authLoading && isAuthenticated) {
-      navigate(redirect);
+    if (!authLoading && isAuthenticated && user) {
+      if (portal === "admin") {
+        if (user.role === "ADMIN" || user.role === "ORGANIZER") {
+          const target = resolveRedirectForRole(user.role, searchParams.get("returnTo"), portal);
+          navigate(target, { replace: true });
+        } else {
+          setError("You are currently signed in with Entry Operator credentials. Enter your Admin credentials below to switch to the Admin Portal.");
+        }
+      } else if (portal === "scanner") {
+        if (user.role === "ENTRY_OPERATOR") {
+          const target = resolveRedirectForRole(user.role, searchParams.get("returnTo"), portal);
+          navigate(target, { replace: true });
+        } else {
+          setError("You are currently signed in with Admin credentials. Enter your Scanner Operator credentials below to switch to the Scanner Portal.");
+        }
+      } else {
+        const target = resolveRedirectForRole(user.role, searchParams.get("returnTo"), portal);
+        navigate(target, { replace: true });
+      }
     }
-  }, [authLoading, isAuthenticated, navigate, redirect]);
+  }, [authLoading, isAuthenticated, user, navigate, searchParams, portal]);
 
   const handleLogin = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setIsLoading(true);
     setError(null);
     try {
-      await login(email, password);
-      navigate(redirect);
+      if (portal === "admin") {
+        const data = await adminLogin(email, password);
+        if (data.user.role !== "ADMIN" && data.user.role !== "ORGANIZER") {
+          throw new Error("Access denied: Scanner credentials cannot log in to the Admin Portal.");
+        }
+        const target = resolveRedirectForRole(data.user.role, searchParams.get("returnTo"), "admin");
+        navigate(target, { replace: true });
+      } else if (portal === "scanner") {
+        const data = await scannerLogin(email, password);
+        if (data.user.role !== "ENTRY_OPERATOR") {
+          throw new Error("Access denied: Admin credentials cannot log in to the Scanner Portal.");
+        }
+        const target = resolveRedirectForRole(data.user.role, searchParams.get("returnTo"), "scanner");
+        navigate(target, { replace: true });
+      } else {
+        const data = await login(email, password);
+        const target = resolveRedirectForRole(data.user.role, searchParams.get("returnTo"), "general");
+        navigate(target, { replace: true });
+      }
     } catch (err) {
       setError(
         err instanceof Error
@@ -82,11 +141,25 @@ function Auth({ redirectAfterAuth }: AuthProps = {}) {
                   onClick={() => navigate("/")}
                 />
               </div>
-              <CardTitle className="text-xl">
-                Welcome Back
+              <CardTitle className="text-xl flex items-center justify-center gap-2">
+                {portal === "admin" && (
+                  <>
+                    <Shield className="size-5 text-indigo-500" />
+                    Admin Sign In
+                  </>
+                )}
+                {portal === "scanner" && (
+                  <>
+                    <QrCode className="size-5 text-cyan-500" />
+                    Scanner Sign In
+                  </>
+                )}
+                {portal === "general" && "Welcome Back"}
               </CardTitle>
               <CardDescription>
-                Enter your credentials to sign in
+                {portal === "admin" && "Sign in with Admin credentials"}
+                {portal === "scanner" && "Sign in with Scanner / Gate Operator credentials"}
+                {portal === "general" && "Enter your credentials to sign in"}
               </CardDescription>
             </CardHeader>
 
@@ -117,7 +190,7 @@ function Auth({ redirectAfterAuth }: AuthProps = {}) {
                   />
                 </div>
                 {error && (
-                  <p className="text-sm text-red-500">{error}</p>
+                  <p className="text-sm text-red-500 font-medium">{error}</p>
                 )}
               </CardContent>
               <CardFooter className="pt-2">

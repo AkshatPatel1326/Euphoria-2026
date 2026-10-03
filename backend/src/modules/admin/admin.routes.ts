@@ -11,6 +11,20 @@ import {
   deletePassPurchaseHandler,
   updateEventPriceHandler,
   updatePassPriceHandler,
+  getPassHolderQrHandler,
+  sendPassHolderQrHandler,
+  simulateSendPassHolderQrHandler,
+  sendOrderAllQrHandler,
+  simulateSendOrderAllQrHandler,
+  getScannerConfigHandler,
+  scanPassEntryHandler,
+  getRecentPassEntriesHandler,
+  listOperatorsHandler,
+  createOperatorHandler,
+  getPassEntriesHandler,
+  getPassHoldersHandler,
+  bulkSendPassHoldersQrHandler,
+  sendAllEligiblePassHoldersQrHandler,
 } from "./admin.controller";
 import {
   getAdminAnnouncementsHandler,
@@ -128,6 +142,111 @@ router.delete(
 );
 
 /**
+ * @route   GET /api/admin/pass-holders
+ * @desc    Paginated, searchable, filtered list of pass holders for QR delivery management
+ * @access  Admin ONLY
+ */
+router.get(
+  "/pass-holders",
+  requireRole(Role.ADMIN),
+  getPassHoldersHandler
+);
+
+/**
+ * @route   POST /api/admin/pass-holders/bulk-send-qr
+ * @desc    Bulk deliver QR emails to selected pass holders
+ * @access  Admin ONLY
+ */
+router.post(
+  "/pass-holders/bulk-send-qr",
+  requireRole(Role.ADMIN),
+  bulkSendPassHoldersQrHandler
+);
+
+/**
+ * @route   POST /api/admin/pass-holders/send-all-eligible-qr
+ * @desc    Bulk deliver QR emails to all eligible confirmed pass holders
+ * @access  Admin ONLY
+ */
+router.post(
+  "/pass-holders/send-all-eligible-qr",
+  requireRole(Role.ADMIN),
+  sendAllEligiblePassHoldersQrHandler
+);
+
+/**
+ * @route   GET /api/admin/pass-holders/:holderId/qr
+ * @desc    Get rendered QR for a confirmed pass holder
+ * @access  Admin ONLY
+ */
+router.get(
+  "/pass-holders/:holderId/qr",
+  requireRole(Role.ADMIN),
+  getPassHolderQrHandler
+);
+
+/**
+ * @route   POST /api/admin/pass-holders/:holderId/send-qr
+ * @desc    Simulate sending QR to an individual pass holder (Development preview - No email sent)
+ * @access  Admin ONLY
+ */
+router.post(
+  "/pass-holders/:holderId/send-qr",
+  requireRole(Role.ADMIN),
+  simulateSendPassHolderQrHandler
+);
+
+/**
+ * @route   POST /api/admin/pass-purchases/:id/send-all-qr
+ * @desc    Simulate bulk sending QR to all holders of an order (Development preview - No email sent)
+ * @access  Admin ONLY
+ */
+router.post(
+  "/pass-purchases/:id/send-all-qr",
+  requireRole(Role.ADMIN),
+  simulateSendOrderAllQrHandler
+);
+
+/**
+ * ─────────────────────────────────────────────────────────────
+ * FESTIVAL PASS SCANNER & ENTRY VALIDATION (Admin ONLY)
+ * ─────────────────────────────────────────────────────────────
+ */
+
+/**
+ * @route   GET /api/admin/passes/scanner-config
+ * @desc    Get active festival days, current day, suggested gates, and statistics
+ * @access  Admin ONLY
+ */
+router.get(
+  "/passes/scanner-config",
+  requireRole(Role.ADMIN),
+  getScannerConfigHandler
+);
+
+/**
+ * @route   POST /api/admin/passes/scan-entry
+ * @desc    Validate and record festival pass entry (via QR token or Ticket Number)
+ * @access  Admin ONLY
+ */
+router.post(
+  "/passes/scan-entry",
+  requireRole(Role.ADMIN),
+  scanPassEntryHandler
+);
+
+/**
+ * @route   GET /api/admin/passes/recent-entries
+ * @desc    Get recent live entries for monitoring
+ * @access  Admin ONLY
+ */
+router.get(
+  "/passes/recent-entries",
+  requireRole(Role.ADMIN),
+  getRecentPassEntriesHandler
+);
+
+/**
  * @route   PATCH /api/admin/events/:id/price
  * @desc    Update fee for an event
  * @access  Admin ONLY
@@ -219,6 +338,39 @@ router.delete(
   "/announcements/:id",
   requireRole(Role.ADMIN),
   deleteAnnouncementHandler
+);
+
+/**
+ * @route   GET /api/admin/operators
+ * @desc    List all ENTRY_OPERATOR volunteer accounts
+ * @access  Admin ONLY
+ */
+router.get(
+  "/operators",
+  requireRole(Role.ADMIN),
+  listOperatorsHandler
+);
+
+/**
+ * @route   POST /api/admin/operators
+ * @desc    Create a new ENTRY_OPERATOR volunteer account
+ * @access  Admin ONLY
+ */
+router.post(
+  "/operators",
+  requireRole(Role.ADMIN),
+  createOperatorHandler
+);
+
+/**
+ * @route   GET /api/admin/pass-entries
+ * @desc    Paginated, filtered list of all festival pass entries for Admin Monitoring
+ * @access  Admin ONLY
+ */
+router.get(
+  "/pass-entries",
+  requireRole(Role.ADMIN),
+  getPassEntriesHandler
 );
 
 export default router;

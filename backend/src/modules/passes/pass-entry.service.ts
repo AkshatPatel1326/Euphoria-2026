@@ -1,0 +1,347 @@
+import { prisma } from "../../lib/prisma";
+import { HttpError } from "../../lib/errors";
+import { RegistrationStatus, Role } from "../../../generated/prisma/client";
+import {
+  resolveFestivalDay,
+  getAllFestivalDays,
+  getActiveFestivalDays,
+  FESTIVAL_DAYS_CONFIG,
+} from "../../config/festivalDays";
+
+export type ScanEntryStatus =
+  | "VALID"
+  | "ALREADY_USED"
+  | "INVALID"
+  | "INACTIVE"
+  | "UNCONFIRMED"
+  | "DAY_DISABLED"
+  | "INVALID_DAY";
+
+export interface ScanValidationResult {
+  status: ScanEntryStatus;
+  message: string;
+  entryAllowed: boolean;
+  holder?: {
+    id: string;
+    fullName: string;
+    ticketNumber: string | null;
+    holderIndex: number;
+    passNumber: string;
+    isActive: boolean;
+    orderStatus: string;
+  };
+  day: number;
+  dayName: string;
+  gate?: string;
+  entry?: {
+    id: string;
+    enteredAt: Date;
+    gate: string | null;
+    scannedBy: string | null;
+  };
+  previousEntry?: {
+    enteredAt: Date;
+    gate: string | null;
+    scannedBy: string | null;
+  };
+}
+
+export interface ScannerUserContext {
+  id: string;
+  email: string;
+  name?: string;
+  role: Role;
+}
+
+export class PassEntryService {
+  /**
+   * Retrieves scanner settings, active days, and entry statistics for the Admin Scanner UI.
+   */
+  public static async getScannerConfig() {
+    const days = getAllFestivalDays();
+    const activeDays = getActiveFestivalDays();
+    const resolved = resolveFestivalDay();
+
+    // Suggested gates
+    const defaultGates = ["Gate 1 (Main Entrance)", "Gate 2 (North)", "Gate 3 (VIP / Staff)"];
+
+    // Count today's entries for the resolved active day
+    const currentDayNum = resolved?.day || 1;
+    const entriesCount = await prisma.passEntry.count({
+      where: { day: currentDayNum },
+    });
+
+    return {
+      festivalDays: days,
+      activeDays,
+      currentDay: currentDayNum,
+      currentDayName: FESTIVAL_DAYS_CONFIG[currentDayNum]?.name || "28 OCT 2026",
+      isDayActive: FESTIVAL_DAYS_CONFIG[currentDayNum]?.isActive || true,
+      suggestedGates: defaultGates,
+      totalDayEntries: entriesCount,
+    };
+  }
+
+  /**
+   * Core Entry Validation & Recording Engine.
+   * Atomically validates pass identity (via QR token or Ticket Number)
+   * and records a single PassEntry per holder per festival day.
+   */
+  public static async validateAndRecordEntry(params: {
+    tokenOrTicket: string;
+    day?: number;
+    gate?: string;
+    simulatedDate?: string | Date;
+    scannerUser: ScannerUserContext;
+  }): Promise<ScanValidationResult> {
+    const { tokenOrTicket, day, gate, simulatedDate, scannerUser } = params;
+
+    // 1. Sanitize raw input
+    const queryStr = (tokenOrTicket || "").trim();
+    if (!queryStr) {
+      return {
+        status: "INVALID",
+        message: "INVALID PASS",
+        entryAllowed: false,
+        day: day || 1,
+        dayName: FESTIVAL_DAYS_CONFIG[day || 1]?.name || "28 OCT 2026",
+        gate,
+      };
+    }
+
+    // 2. Resolve Festival Day (authoritatively via Asia/Kolkata server time)
+    const resolved = resolveFestivalDay({
+      date: new Date(),
+      dayOverride: day,
+      simulatedDate,
+    });
+
+    if (!resolved) {
+      return {
+        status: "INVALID_DAY",
+        message: "CURRENT DATE IS NOT AN ACTIVE FESTIVAL DATE",
+        entryAllowed: false,
+        day: day || 0,
+        dayName: day && FESTIVAL_DAYS_CONFIG[day] ? FESTIVAL_DAYS_CONFIG[day].name : "Outside Festival Dates",
+        gate,
+      };
+    }
+
+    const { day: targetDay, config: dayConfig } = resolved;
+
+    // 3. Active Festival Date Guard
+    if (!dayConfig.isActive) {
+      return {
+        status: "DAY_DISABLED",
+        message: `${dayConfig.name} IS CURRENTLY NOT ACTIVE FOR ENTRY`,
+        entryAllowed: false,
+        day: targetDay,
+        dayName: dayConfig.name,
+        gate,
+      };
+    }
+
+    // 4. PassHolder Lookup (Unified lookup: QR token OR Ticket Number)
+    // Supports case-insensitive ticket number input for manual entry fallback
+    const holder = await prisma.passHolder.findFirst({
+      where: {
+        OR: [
+          { qrToken: queryStr },
+          { ticketNumber: { equals: queryStr, mode: "insensitive" } },
+        ],
+      },
+      include: {
+        passPurchase: {
+          select: {
+            id: true,
+            passNumber: true,
+            status: true,
+          },
+        },
+      },
+    });
+
+    if (!holder) {
+      return {
+        status: "INVALID",
+        message: "INVALID PASS",
+        entryAllowed: false,
+        day: targetDay,
+        dayName: dayConfig.name,
+        gate,
+      };
+    }
+
+    const safeHolder = {
+      id: holder.id,
+      fullName: holder.fullName,
+      ticketNumber: holder.ticketNumber,
+      holderIndex: holder.holderIndex,
+      passNumber: holder.passPurchase.passNumber,
+      isActive: holder.isActive,
+      orderStatus: holder.passPurchase.status,
+    };
+
+    // 5. Order Status Validation
+    if (holder.passPurchase.status !== RegistrationStatus.CONFIRMED) {
+      return {
+        status: "UNCONFIRMED",
+        message: "PASS NOT CONFIRMED",
+        entryAllowed: false,
+        holder: safeHolder,
+        day: targetDay,
+        dayName: dayConfig.name,
+        gate,
+      };
+    }
+
+    // 6. Holder Active Status Validation
+    if (holder.isActive === false) {
+      return {
+        status: "INACTIVE",
+        message: "PASS INACTIVE",
+        entryAllowed: false,
+        holder: safeHolder,
+        day: targetDay,
+        dayName: dayConfig.name,
+        gate,
+      };
+    }
+
+    // 7. Atomic Database Transaction: Duplicate Check & PassEntry Record
+    try {
+      return await prisma.$transaction(async (tx) => {
+        // Check if an entry already exists for this holder on this day
+        const existingEntry = await tx.passEntry.findUnique({
+          where: {
+            passHolderId_day: {
+              passHolderId: holder.id,
+              day: targetDay,
+            },
+          },
+        });
+
+        if (existingEntry) {
+          return {
+            status: "ALREADY_USED",
+            message: "ALREADY USED",
+            entryAllowed: false,
+            holder: safeHolder,
+            day: targetDay,
+            dayName: dayConfig.name,
+            gate: existingEntry.gate || gate,
+            previousEntry: {
+              enteredAt: existingEntry.enteredAt,
+              gate: existingEntry.gate,
+              scannedBy: existingEntry.scannedBy,
+            },
+          };
+        }
+
+        // Create the new entry record
+        const newEntry = await tx.passEntry.create({
+          data: {
+            passHolderId: holder.id,
+            day: targetDay,
+            gate: (gate || "Gate 1").trim(),
+            scannerId: scannerUser.id,
+            scannedBy: scannerUser.name || scannerUser.email,
+            enteredAt: new Date(),
+          },
+        });
+
+        return {
+          status: "VALID",
+          message: "ENTRY ALLOWED",
+          entryAllowed: true,
+          holder: safeHolder,
+          day: targetDay,
+          dayName: dayConfig.name,
+          gate: newEntry.gate || undefined,
+          entry: {
+            id: newEntry.id,
+            enteredAt: newEntry.enteredAt,
+            gate: newEntry.gate,
+            scannedBy: newEntry.scannedBy,
+          },
+        };
+      });
+    } catch (err: any) {
+      // Prisma P2002 is Unique constraint violation on [passHolderId, day]
+      // This guarantees absolute atomicity when multiple scanners attempt simultaneous entry
+      if (err.code === "P2002") {
+        const raceEntry = await prisma.passEntry.findUnique({
+          where: {
+            passHolderId_day: {
+              passHolderId: holder.id,
+              day: targetDay,
+            },
+          },
+        });
+
+        return {
+          status: "ALREADY_USED",
+          message: "ALREADY USED",
+          entryAllowed: false,
+          holder: safeHolder,
+          day: targetDay,
+          dayName: dayConfig.name,
+          gate: raceEntry?.gate || gate,
+          previousEntry: raceEntry
+            ? {
+                enteredAt: raceEntry.enteredAt,
+                gate: raceEntry.gate,
+                scannedBy: raceEntry.scannedBy,
+              }
+            : undefined,
+        };
+      }
+
+      throw err;
+    }
+  }
+
+  /**
+   * Retrieves recent pass entries for live gate monitoring.
+   */
+  public static async getRecentEntries(day?: number, limit: number = 20) {
+    const resolved = resolveFestivalDay(new Date(), day);
+    const targetDay = resolved?.day || 1;
+
+    const entries = await prisma.passEntry.findMany({
+      where: { day: targetDay },
+      include: {
+        passHolder: {
+          select: {
+            id: true,
+            fullName: true,
+            ticketNumber: true,
+            holderIndex: true,
+            passPurchase: {
+              select: {
+                passNumber: true,
+              },
+            },
+          },
+        },
+      },
+      orderBy: { enteredAt: "desc" },
+      take: Math.min(100, Math.max(1, limit)),
+    });
+
+    return entries.map((e) => ({
+      id: e.id,
+      day: e.day,
+      enteredAt: e.enteredAt,
+      gate: e.gate,
+      scannedBy: e.scannedBy,
+      holder: {
+        id: e.passHolder.id,
+        fullName: e.passHolder.fullName,
+        ticketNumber: e.passHolder.ticketNumber,
+        holderIndex: e.passHolder.holderIndex,
+        passNumber: e.passHolder.passPurchase.passNumber,
+      },
+    }));
+  }
+}

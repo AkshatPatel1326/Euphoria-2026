@@ -77,7 +77,29 @@ export function useAuth() {
   }, []);
 
   const login = useCallback(async (email: string, password: string) => {
+    clearToken();
+    clearUser();
     const res = await apiPost<AuthResponse>("/auth/login", { email, password });
+    setToken(res.data.token);
+    setUser(res.data.user);
+    setUserState(res.data.user);
+    return res.data;
+  }, []);
+
+  const adminLogin = useCallback(async (email: string, password: string) => {
+    clearToken();
+    clearUser();
+    const res = await apiPost<AuthResponse>("/auth/admin-login", { email, password });
+    setToken(res.data.token);
+    setUser(res.data.user);
+    setUserState(res.data.user);
+    return res.data;
+  }, []);
+
+  const scannerLogin = useCallback(async (email: string, password: string) => {
+    clearToken();
+    clearUser();
+    const res = await apiPost<AuthResponse>("/auth/scanner-login", { email, password });
     setToken(res.data.token);
     setUser(res.data.user);
     setUserState(res.data.user);
@@ -103,6 +125,8 @@ export function useAuth() {
     isAuthenticated,
     user,
     login,
+    adminLogin,
+    scannerLogin,
     register,
     logout,
   };

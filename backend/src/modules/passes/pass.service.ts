@@ -11,6 +11,8 @@ import { HttpError } from "../../lib/errors";
 import { VerificationService } from "../verification/verification.service";
 import { normalizeParticipantCategory, normalizePaymentMethod } from "../registrations/registration.service";
 import { emailService } from "../verification/email.service";
+import { PassQrService } from "./pass-qr.service";
+import { PassQrEmailService } from "./pass-qr-email.service";
 import type { CreatePassPurchaseInput, PassPurchaseDetail } from "../../types";
 import crypto from "crypto";
 import {
@@ -363,6 +365,8 @@ export class PassService {
             paidAt: new Date(),
           },
         });
+        // Auto-provision unique ticket numbers and QR tokens for free confirmed pass
+        await PassQrService.provisionPassHolders(passPurchase.id, tx);
       } else {
         await tx.payment.create({
           data: {
@@ -399,6 +403,8 @@ export class PassService {
       if (isFree && createdPurchase) {
         try {
           await emailService.sendPassConfirmation(email, createdPurchase as any);
+          // STEP 9: Automatic Festival Pass QR Email Delivery Hook (Safe / Simulated when disabled)
+          await PassQrEmailService.automaticDeliveryHook(createdPurchase.id);
         } catch (err: any) {
           console.error(
             "[PassService] Non-fatal error sending free pass confirmation email:",

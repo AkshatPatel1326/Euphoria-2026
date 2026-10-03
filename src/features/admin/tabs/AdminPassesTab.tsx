@@ -69,7 +69,11 @@ import {
   Phone,
   Calendar,
   X,
+  Users,
+  Send,
 } from "lucide-react";
+import { AdminPassHoldersTab } from "./AdminPassHoldersTab";
+import { AdminQrDeliveryTab } from "./AdminQrDeliveryTab";
 
 interface AdminPassesTabProps {
   isAdmin: boolean;
@@ -79,6 +83,7 @@ interface AdminPassesTabProps {
   onDataChanged?: () => void;
   overviewStats?: AdminOverviewStats | null;
   onPassPriceUpdated?: (updatedPass: AdminPass) => void;
+  initialSubSection?: "orders" | "holders" | "qr-delivery";
 }
 
 interface PassPurchasesResponse {
@@ -105,6 +110,7 @@ export function AdminPassesTab({
   onDataChanged,
   overviewStats,
   onPassPriceUpdated,
+  initialSubSection = "orders",
 }: AdminPassesTabProps) {
   // If somehow accessed by non-admin, don't render content
   if (!isAdmin) {
@@ -114,6 +120,17 @@ export function AdminPassesTab({
       </div>
     );
   }
+
+  // Sub-Section State under Festival Pass (Orders / Holders / QR Delivery)
+  const [subSection, setSubSection] = useState<"orders" | "holders" | "qr-delivery">(
+    initialSubSection
+  );
+
+  useEffect(() => {
+    if (initialSubSection) {
+      setSubSection(initialSubSection);
+    }
+  }, [initialSubSection]);
 
   // Filters & Pagination State
   const [search, setSearch] = useState("");
@@ -205,14 +222,17 @@ export function AdminPassesTab({
   const totalOrdersCount = overviewStats?.totalPassPurchases ?? pagination.total;
   const confirmedOrdersCount =
     overviewStats?.passesByStatus?.confirmed ??
-    purchases.filter((p) => p.status === "CONFIRMED").length;
+    purchases.filter((p) => p.payment?.status === "SUCCESS").length;
   const pendingOrdersCount =
     overviewStats?.passesByStatus?.pending ??
-    purchases.filter((p) => p.status === "PENDING").length;
+    purchases.filter((p) => p.payment?.status === "PENDING").length;
   const failedOrCancelledOrdersCount = overviewStats
     ? (overviewStats.passesByStatus?.cancelled ?? 0) +
       (overviewStats.passesByStatus?.rejected ?? 0)
-    : purchases.filter((p) => p.status === "CANCELLED" || p.status === "REJECTED").length;
+    : purchases.filter(
+        (p) =>
+          p.payment?.status === "CANCELLED" || p.payment?.status === "FAILED"
+      ).length;
 
   // Detail Modal & Action Dialog State
   const [activePurchase, setActivePurchase] = useState<AdminPassPurchase | null>(null);
@@ -240,6 +260,7 @@ export function AdminPassesTab({
   // Watch external selection from Overview tab
   useEffect(() => {
     if (selectedPassForDetail) {
+      setSubSection("orders");
       setActivePurchase(selectedPassForDetail);
       setIsDetailOpen(true);
     }
@@ -422,18 +443,66 @@ export function AdminPassesTab({
 
   return (
     <div className="space-y-4">
-      {/* Page Title & Context Header */}
-      <div className="flex flex-col gap-1">
-        <div className="flex items-center gap-2.5">
-          <h2 className="text-xl font-bold tracking-tight text-white">Pass Orders</h2>
-          <Badge className="bg-indigo-500/20 text-indigo-300 border border-indigo-500/35 text-[11px] font-semibold">
-            Orders & Payments
-          </Badge>
-        </div>
-        <p className="text-xs sm:text-sm text-white/60">
-          Festival pass purchase orders collected through the Euphoria website. Note: Physical and digital passes are issued separately through the college pass system.
-        </p>
+      {/* ── Festival Pass Area Sub-Navigation ── */}
+      <div className="flex items-center gap-1.5 p-1 rounded-xl bg-[#140f26] border border-white/[0.08] w-fit shadow-lg">
+        <button
+          type="button"
+          onClick={() => setSubSection("orders")}
+          className={`flex items-center gap-2 text-xs py-1.5 px-3 rounded-lg font-medium transition-all cursor-pointer ${
+            subSection === "orders"
+              ? "bg-white/[0.1] text-white shadow-xs font-semibold"
+              : "text-white/70 hover:text-white"
+          }`}
+        >
+          <Ticket className="size-3.5 text-euphoria-gold" />
+          Pass Orders
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSubSection("holders")}
+          className={`flex items-center gap-2 text-xs py-1.5 px-3 rounded-lg font-medium transition-all cursor-pointer ${
+            subSection === "holders"
+              ? "bg-white/[0.1] text-white shadow-xs font-semibold"
+              : "text-white/70 hover:text-white"
+          }`}
+        >
+          <Users className="size-3.5 text-cyan-400" />
+          Pass Holders
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setSubSection("qr-delivery")}
+          className={`flex items-center gap-2 text-xs py-1.5 px-3 rounded-lg font-medium transition-all cursor-pointer ${
+            subSection === "qr-delivery"
+              ? "bg-white/[0.1] text-white shadow-xs font-semibold"
+              : "text-white/70 hover:text-white"
+          }`}
+        >
+          <Send className="size-3.5 text-purple-400" />
+          QR Delivery
+        </button>
       </div>
+
+      {subSection === "holders" && <AdminPassHoldersTab isAdmin={isAdmin} />}
+
+      {subSection === "qr-delivery" && <AdminQrDeliveryTab isAdmin={isAdmin} />}
+
+      {subSection === "orders" && (
+        <div className="space-y-4">
+          {/* Page Title & Context Header */}
+          <div className="flex flex-col gap-1">
+            <div className="flex items-center gap-2.5">
+              <h2 className="text-xl font-bold tracking-tight text-white">Pass Orders</h2>
+              <Badge className="bg-indigo-500/20 text-indigo-300 border border-indigo-500/35 text-[11px] font-semibold">
+                Orders & Payments
+              </Badge>
+            </div>
+            <p className="text-xs sm:text-sm text-white/60">
+              Festival pass purchase orders collected through the Euphoria website. Note: Physical and digital passes are issued separately through the college pass system.
+            </p>
+          </div>
 
       {/* ── FESTIVAL PASS DYNAMIC PRICING SECTION ── */}
       {primaryPass && (
@@ -1157,6 +1226,8 @@ export function AdminPassesTab({
           </DialogFooter>
         </DialogContent>
       </Dialog>
+        </div>
+      )}
     </div>
   );
 }

@@ -18,6 +18,7 @@ enum Role {
   ADMIN
   ORGANIZER
   PARTICIPANT
+  ENTRY_OPERATOR
 }
 
 enum ParticipantCategory {
@@ -496,11 +497,39 @@ model PassHolder {
   email          String
   phone          String
 
+  ticketNumber   String?      @unique
+  qrToken        String?      @unique
+  isActive       Boolean      @default(true)
+
+  entries        PassEntry[]
+
   createdAt      DateTime     @default(now())
   updatedAt      DateTime     @updatedAt
 
   @@index([passPurchaseId])
   @@index([email])
+  @@index([isActive])
+}
+
+model PassEntry {
+  id           String     @id @default(cuid())
+  passHolderId String
+  passHolder   PassHolder @relation(fields: [passHolderId], references: [id], onDelete: Cascade)
+
+  day          Int
+  enteredAt    DateTime   @default(now())
+  gate         String?
+  scannerId    String?
+  scannedBy    String?
+
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  @@unique([passHolderId, day])
+  @@index([passHolderId])
+  @@index([day])
+  @@index([enteredAt])
+  @@index([gate])
 }
 
 // ─────────────────────────────────────────────────────────────

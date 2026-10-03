@@ -13,6 +13,7 @@ const CategoryPage = lazy(() => import("./pages/CategoryPage.tsx"));
 const MyRegistrations = lazy(() => import("./pages/MyRegistrations.tsx"));
 const AuthPage = lazy(() => import("./pages/Auth.tsx"));
 const Dashboard = lazy(() => import("./pages/Dashboard.tsx"));
+const VolunteerScannerPage = lazy(() => import("./pages/VolunteerScannerPage.tsx"));
 const PaymentResult = lazy(() => import("./pages/PaymentResult.tsx"));
 const NotFound = lazy(() => import("./pages/NotFound.tsx"));
 
@@ -87,7 +88,7 @@ createRoot(document.getElementById("root")!).render(
               />
               <Route
                 path="/admin/login"
-                element={<AuthPage redirectAfterAuth="/admin" />}
+                element={<AuthPage portal="admin" redirectAfterAuth="/admin" />}
               />
               <Route
                 path="/dashboard"
@@ -100,10 +101,35 @@ createRoot(document.getElementById("root")!).render(
               <Route
                 path="/admin"
                 element={
-                  <RequireAuth>
+                  <RequireAuth allowedRoles={["ADMIN", "ORGANIZER"]}>
                     <Dashboard />
                   </RequireAuth>
                 }
+              />
+              {/* Dedicated Volunteer Entry Portal Routes */}
+              <Route
+                path="/scanner"
+                element={
+                  <RequireAuth allowedRoles={["ENTRY_OPERATOR"]}>
+                    <VolunteerScannerPage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/entry"
+                element={
+                  <RequireAuth allowedRoles={["ENTRY_OPERATOR"]}>
+                    <VolunteerScannerPage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/scanner/login"
+                element={<AuthPage portal="scanner" redirectAfterAuth="/entry" />}
+              />
+              <Route
+                path="/entry/login"
+                element={<AuthPage portal="scanner" redirectAfterAuth="/entry" />}
               />
               <Route path="/payment/result" element={<PaymentResult />} />
               <Route path="*" element={<NotFound />} />

@@ -8,6 +8,9 @@ import {
   type Pass,
 } from "../../../generated/prisma/client";
 import { HttpError } from "../../lib/errors";
+import { PassQrService } from "../passes/pass-qr.service";
+import { PassQrEmailService } from "../passes/pass-qr-email.service";
+import { isQrEmailDeliveryEnabled } from "../../config/qrEmailConfig";
 import type {
   JwtUserPayload,
   AdminOverviewStats,
@@ -119,16 +122,36 @@ export class AdminService {
       ] = await Promise.all([
         prisma.passPurchase.count(),
         prisma.passPurchase.count({
-          where: { status: RegistrationStatus.CONFIRMED },
+          where: {
+            OR: [
+              { payment: { status: PaymentStatus.SUCCESS } },
+              { payment: null, status: RegistrationStatus.CONFIRMED },
+            ],
+          },
         }),
         prisma.passPurchase.count({
-          where: { status: RegistrationStatus.PENDING },
+          where: {
+            OR: [
+              { payment: { status: PaymentStatus.PENDING } },
+              { payment: null, status: RegistrationStatus.PENDING },
+            ],
+          },
         }),
         prisma.passPurchase.count({
-          where: { status: RegistrationStatus.CANCELLED },
+          where: {
+            OR: [
+              { payment: { status: PaymentStatus.CANCELLED } },
+              { payment: null, status: RegistrationStatus.CANCELLED },
+            ],
+          },
         }),
         prisma.passPurchase.count({
-          where: { status: RegistrationStatus.REJECTED },
+          where: {
+            OR: [
+              { payment: { status: PaymentStatus.FAILED } },
+              { payment: null, status: RegistrationStatus.REJECTED },
+            ],
+          },
         }),
         prisma.passPurchase.findMany({
           include: { pass: true, payment: true, holders: { orderBy: { holderIndex: "asc" } } },
@@ -146,7 +169,7 @@ export class AdminService {
       passesPending = pPending;
       passesCancelled = pCancelled;
       passesRejected = pRejected;
-      recentPassPurchases = recentPasses as unknown as PassPurchaseDetail[];
+      recentPassPurchases = recentPasses.map((p) => this.sanitizePurchase(p)) as unknown as PassPurchaseDetail[];
       totalRevenue = revenueSum._sum.amount || 0;
     } else {
       // For Organizer, sum revenue only from successful payments for their events
@@ -458,7 +481,7 @@ export class AdminService {
     ]);
 
     return {
-      items: items as unknown as PassPurchaseDetail[],
+      items: items.map((p) => this.sanitizePurchase(p)) as unknown as PassPurchaseDetail[],
       pagination: {
         total,
         page,
@@ -484,7 +507,7 @@ export class AdminService {
       take: 5000,
     });
 
-    return items as unknown as PassPurchaseDetail[];
+    return items.map((p) => this.sanitizePurchase(p)) as unknown as PassPurchaseDetail[];
   }
 
   /**
@@ -507,7 +530,7 @@ export class AdminService {
       throw new HttpError("Pass purchase not found.", 404);
     }
 
-    return purchase as unknown as PassPurchaseDetail;
+    return this.sanitizePurchase(purchase) as unknown as PassPurchaseDetail;
   }
 
   /**
@@ -532,7 +555,7 @@ export class AdminService {
       throw new HttpError("Pass purchase not found.", 404);
     }
 
-    return await prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
       // Payment history remains an immutable record of actual payment attempts.
       // Admin manual status action only modifies the pass order status.
 
@@ -542,8 +565,19 @@ export class AdminService {
         include: { pass: true, payment: true },
       });
 
+      if (newStatus === RegistrationStatus.CONFIRMED) {
+        await PassQrService.provisionPassHolders(id, tx);
+      }
+
       return updated as unknown as PassPurchaseDetail;
     });
+
+    if (newStatus === RegistrationStatus.CONFIRMED) {
+      // STEP 9: Automatic Festival Pass QR Email Delivery Hook (Safe / Simulated when disabled)
+      await PassQrEmailService.automaticDeliveryHook(id);
+    }
+
+    return result;
   }
 
   /**
@@ -713,5 +747,552 @@ export class AdminService {
     });
 
     return updatedPass;
+  }
+
+  /**
+   * Helper to strip raw qrToken from PassHolder objects before returning to admin clients.
+   * Exposes hasQr boolean instead to protect raw qrToken.
+   */
+  public static sanitizePurchase<T extends { holders?: any[] }>(purchase: T): T {
+    if (!purchase || !purchase.holders) return purchase;
+    return {
+      ...purchase,
+      holders: purchase.holders.map((h: any) => {
+        const { qrToken, ...rest } = h;
+        return {
+          ...rest,
+          hasQr: !!qrToken,
+        };
+      }),
+    };
+  }
+
+  /**
+   * Dispatches (or simulates) QR delivery for an individual PassHolder.
+   * Strictly Role.ADMIN only.
+   * Supports optional custom recipient override and isResend flag.
+   */
+  public static async sendPassHolderQr(
+    holderId: string,
+    currentUser: JwtUserPayload,
+    options?: {
+      customRecipientEmail?: string;
+      recipientEmail?: string;
+      isResend?: boolean;
+    }
+  ) {
+    if (currentUser.role !== Role.ADMIN) {
+      throw new HttpError("Access denied. Admin privileges required.", 403);
+    }
+    const resolvedCustomEmail = options?.customRecipientEmail || options?.recipientEmail;
+    return await PassQrEmailService.deliverPassHolderQrEmail(holderId, {
+      customRecipientEmail: resolvedCustomEmail,
+      isResend: options?.isResend,
+    });
+  }
+
+  // Alias for backward compatibility
+  public static async simulateSendPassHolderQr(
+    holderId: string,
+    currentUser: JwtUserPayload,
+    options?: {
+      customRecipientEmail?: string;
+      recipientEmail?: string;
+      isResend?: boolean;
+    }
+  ) {
+    return await this.sendPassHolderQr(holderId, currentUser, options);
+  }
+
+  /**
+   * Bulk order delivery: Dispatches (or simulates) QR delivery for all PassHolders
+   * in a given order.
+   * Strictly Role.ADMIN only.
+   */
+  public static async sendOrderAllQr(
+    purchaseId: string,
+    currentUser: JwtUserPayload
+  ) {
+    if (currentUser.role !== Role.ADMIN) {
+      throw new HttpError("Access denied. Admin privileges required.", 403);
+    }
+    return await PassQrEmailService.deliverOrderAllQrEmails(purchaseId);
+  }
+
+  // Alias for backward compatibility
+  public static async simulateSendOrderAllQr(
+    purchaseId: string,
+    currentUser: JwtUserPayload
+  ) {
+    return await this.sendOrderAllQr(purchaseId, currentUser);
+  }
+
+  /**
+   * Retrieves paginated, filtered Festival Pass entry records for Admin Monitoring.
+   * Strictly Role.ADMIN only.
+   */
+  public static async getPassEntries(
+    currentUser: JwtUserPayload,
+    query: {
+      page?: number;
+      limit?: number;
+      day?: number;
+      gate?: string;
+      search?: string;
+    }
+  ) {
+    if (currentUser.role !== Role.ADMIN) {
+      throw new HttpError("Access denied. Admin privileges required.", 403);
+    }
+
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(query.limit) || 25));
+    const skip = (page - 1) * limit;
+
+    const where: Prisma.PassEntryWhereInput = {};
+
+    if (typeof query.day === "number" && !isNaN(query.day)) {
+      where.day = query.day;
+    }
+
+    if (query.gate && query.gate.trim()) {
+      where.gate = query.gate.trim();
+    }
+
+    if (query.search && query.search.trim()) {
+      const search = query.search.trim();
+      where.passHolder = {
+        OR: [
+          { fullName: { contains: search, mode: "insensitive" } },
+          { ticketNumber: { contains: search, mode: "insensitive" } },
+          { passPurchase: { passNumber: { contains: search, mode: "insensitive" } } },
+        ],
+      };
+    }
+
+    const [entries, total, totalAll, day1Count, day2Count, day3Count, gatesGroup] =
+      await Promise.all([
+        prisma.passEntry.findMany({
+          where,
+          skip,
+          take: limit,
+          orderBy: { enteredAt: "desc" },
+          select: {
+            id: true,
+            day: true,
+            enteredAt: true,
+            gate: true,
+            scannerId: true,
+            scannedBy: true,
+            passHolder: {
+              select: {
+                id: true,
+                fullName: true,
+                ticketNumber: true,
+                passPurchase: {
+                  select: {
+                    id: true,
+                    passNumber: true,
+                    status: true,
+                  },
+                },
+              },
+            },
+          },
+        }),
+        prisma.passEntry.count({ where }),
+        prisma.passEntry.count(),
+        prisma.passEntry.count({ where: { day: 1 } }),
+        prisma.passEntry.count({ where: { day: 2 } }),
+        prisma.passEntry.count({ where: { day: 3 } }),
+        prisma.passEntry.groupBy({
+          by: ["gate"],
+          _count: { id: true },
+        }),
+      ]);
+
+    const gateBreakdown = gatesGroup
+      .filter((g) => g.gate !== null)
+      .map((g) => ({
+        gate: g.gate as string,
+        count: g._count.id,
+      }));
+
+    return {
+      entries,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit) || 1,
+      },
+      summary: {
+        totalAll,
+        day1Count,
+        day2Count,
+        day3Count,
+        gates: gateBreakdown,
+      },
+    };
+  }
+
+  /**
+   * Retrieves paginated, filtered PassHolders for Admin QR Delivery management.
+   * Strictly Role.ADMIN only.
+   */
+  public static async getPassHolders(
+    currentUser: JwtUserPayload,
+    query: {
+      page?: number;
+      limit?: number;
+      search?: string;
+      filter?: string; // "all" | "qr_ready" | "missing_email" | "confirmed" | "unconfirmed"
+      status?: string; // pass purchase status filter
+    }
+  ) {
+    if (currentUser.role !== Role.ADMIN) {
+      throw new HttpError("Access denied. Admin privileges required.", 403);
+    }
+
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(query.limit) || 20));
+    const skip = (page - 1) * limit;
+
+    const where: Prisma.PassHolderWhereInput = {};
+
+    const passPurchaseWhere: Prisma.PassPurchaseWhereInput = {};
+
+    if (query.status && query.status.trim() !== "all") {
+      passPurchaseWhere.status = query.status.trim() as RegistrationStatus;
+    }
+
+    if (query.filter && query.filter !== "all") {
+      switch (query.filter) {
+        case "qr_ready":
+          where.isActive = true;
+          where.ticketNumber = { not: null };
+          where.qrToken = { not: null };
+          where.email = { contains: "@" };
+          passPurchaseWhere.status = RegistrationStatus.CONFIRMED;
+          break;
+        case "missing_email":
+          where.OR = [
+            { email: "" },
+            { NOT: { email: { contains: "@" } } },
+          ];
+          break;
+        case "confirmed":
+          passPurchaseWhere.status = RegistrationStatus.CONFIRMED;
+          break;
+        case "unconfirmed":
+          passPurchaseWhere.status = { not: RegistrationStatus.CONFIRMED };
+          break;
+        default:
+          break;
+      }
+    }
+
+    if (Object.keys(passPurchaseWhere).length > 0) {
+      where.passPurchase = passPurchaseWhere;
+    }
+
+    if (query.search && query.search.trim() !== "") {
+      const s = query.search.trim();
+      const searchConditions: Prisma.PassHolderWhereInput[] = [
+        { fullName: { contains: s, mode: "insensitive" } },
+        { email: { contains: s, mode: "insensitive" } },
+        { phone: { contains: s, mode: "insensitive" } },
+        { ticketNumber: { contains: s, mode: "insensitive" } },
+        { passPurchase: { passNumber: { contains: s, mode: "insensitive" } } },
+      ];
+
+      if (where.OR) {
+        where.AND = [{ OR: searchConditions }, { OR: where.OR }];
+        delete where.OR;
+      } else {
+        where.OR = searchConditions;
+      }
+    }
+
+    const [total, holders, totalHolders, qrReadyCount, missingEmailCount, confirmedCount] =
+      await Promise.all([
+        prisma.passHolder.count({ where }),
+        prisma.passHolder.findMany({
+          where,
+          include: {
+            passPurchase: {
+              select: {
+                id: true,
+                passNumber: true,
+                status: true,
+                createdAt: true,
+                pass: {
+                  select: {
+                    id: true,
+                    name: true,
+                  },
+                },
+              },
+            },
+          },
+          orderBy: [{ createdAt: "desc" }, { holderIndex: "asc" }],
+          skip,
+          take: limit,
+        }),
+        prisma.passHolder.count(),
+        prisma.passHolder.count({
+          where: {
+            isActive: true,
+            ticketNumber: { not: null },
+            qrToken: { not: null },
+            email: { contains: "@" },
+            passPurchase: { status: RegistrationStatus.CONFIRMED },
+          },
+        }),
+        prisma.passHolder.count({
+          where: {
+            OR: [
+              { email: "" },
+              { NOT: { email: { contains: "@" } } },
+            ],
+          },
+        }),
+        prisma.passHolder.count({
+          where: {
+            passPurchase: { status: RegistrationStatus.CONFIRMED },
+          },
+        }),
+      ]);
+
+    const sanitizedHolders = holders.map((h) => {
+      const { qrToken, ...rest } = h;
+      const isValidEmail = PassQrEmailService.isValidEmail(h.email);
+      const isQrReady = Boolean(
+        h.passPurchase.status === RegistrationStatus.CONFIRMED &&
+          h.isActive &&
+          h.ticketNumber &&
+          qrToken &&
+          isValidEmail
+      );
+      return {
+        ...rest,
+        hasQr: Boolean(qrToken),
+        isQrReady,
+      };
+    });
+
+    return {
+      holders: sanitizedHolders,
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit) || 1,
+      },
+      summary: {
+        totalHolders,
+        qrReadyCount,
+        missingEmailCount,
+        confirmedCount,
+      },
+    };
+  }
+
+  /**
+   * Bulk delivers QR emails to selected PassHolders by ID.
+   * Strictly Role.ADMIN only.
+   */
+  public static async bulkSendPassHoldersQr(
+    currentUser: JwtUserPayload,
+    holderIds: string[]
+  ) {
+    if (currentUser.role !== Role.ADMIN) {
+      throw new HttpError("Access denied. Admin privileges required.", 403);
+    }
+    if (!Array.isArray(holderIds) || holderIds.length === 0) {
+      throw new HttpError("No pass holders selected.", 400);
+    }
+
+    const results: Array<{
+      holderId: string;
+      holderName?: string;
+      email?: string;
+      ticketNumber?: string | null;
+      success: boolean;
+      status: string;
+      message: string;
+    }> = [];
+
+    let sent = 0;
+    let failed = 0;
+    let skipped = 0;
+
+    for (const id of holderIds) {
+      try {
+        const res = await PassQrEmailService.deliverPassHolderQrEmail(id);
+        if (res.success) {
+          sent++;
+          results.push({
+            holderId: id,
+            holderName: res.holderName,
+            email: res.recipient,
+            ticketNumber: res.ticketNumber,
+            success: true,
+            status: res.status,
+            message: res.message,
+          });
+        } else {
+          failed++;
+          results.push({
+            holderId: id,
+            holderName: res.holderName,
+            email: res.recipient,
+            ticketNumber: res.ticketNumber,
+            success: false,
+            status: res.status,
+            message: res.message,
+          });
+        }
+      } catch (err: any) {
+        failed++;
+        results.push({
+          holderId: id,
+          success: false,
+          status: "FAILED",
+          message: err.message || "Failed to process QR email",
+        });
+      }
+    }
+
+    const deliveryEnabled = isQrEmailDeliveryEnabled();
+
+    return {
+      success: true,
+      simulated: !deliveryEnabled,
+      total: holderIds.length,
+      sent,
+      failed,
+      skipped,
+      message: deliveryEnabled
+        ? `Bulk dispatch completed: ${sent} sent, ${failed} failed.`
+        : `Email delivery disabled. Simulated dispatch completed for ${sent} holder(s), ${failed} failed.`,
+      details: results,
+    };
+  }
+
+  /**
+   * Bulk delivers QR emails to ALL eligible confirmed PassHolders.
+   * Strictly Role.ADMIN only.
+   */
+  public static async sendAllEligiblePassHoldersQr(currentUser: JwtUserPayload) {
+    if (currentUser.role !== Role.ADMIN) {
+      throw new HttpError("Access denied. Admin privileges required.", 403);
+    }
+
+    const candidates = await prisma.passHolder.findMany({
+      where: {
+        isActive: true,
+        ticketNumber: { not: null },
+        qrToken: { not: null },
+        passPurchase: {
+          status: RegistrationStatus.CONFIRMED,
+        },
+      },
+      include: {
+        passPurchase: {
+          select: {
+            id: true,
+            passNumber: true,
+            status: true,
+          },
+        },
+      },
+      orderBy: { createdAt: "asc" },
+    });
+
+    const eligibleHolders = candidates.filter((h) =>
+      PassQrEmailService.isValidEmail(h.email)
+    );
+
+    if (eligibleHolders.length === 0) {
+      return {
+        success: true,
+        totalEligible: 0,
+        sent: 0,
+        failed: 0,
+        skipped: 0,
+        simulated: !isQrEmailDeliveryEnabled(),
+        message: "No eligible confirmed pass holders found for QR delivery.",
+        details: [],
+      };
+    }
+
+    const results: Array<{
+      holderId: string;
+      holderName: string;
+      email: string;
+      ticketNumber: string | null;
+      success: boolean;
+      status: string;
+      message: string;
+    }> = [];
+
+    let sent = 0;
+    let failed = 0;
+
+    for (const h of eligibleHolders) {
+      try {
+        const res = await PassQrEmailService.deliverPassHolderQrEmail(h.id);
+        if (res.success) {
+          sent++;
+          results.push({
+            holderId: h.id,
+            holderName: res.holderName,
+            email: res.recipient,
+            ticketNumber: res.ticketNumber,
+            success: true,
+            status: res.status,
+            message: res.message,
+          });
+        } else {
+          failed++;
+          results.push({
+            holderId: h.id,
+            holderName: res.holderName,
+            email: res.recipient,
+            ticketNumber: res.ticketNumber,
+            success: false,
+            status: res.status,
+            message: res.message,
+          });
+        }
+      } catch (err: any) {
+        failed++;
+        results.push({
+          holderId: h.id,
+          holderName: h.fullName,
+          email: h.email,
+          ticketNumber: h.ticketNumber,
+          success: false,
+          status: "FAILED",
+          message: err.message || "Failed to process QR email",
+        });
+      }
+    }
+
+    const deliveryEnabled = isQrEmailDeliveryEnabled();
+
+    return {
+      success: true,
+      simulated: !deliveryEnabled,
+      totalEligible: eligibleHolders.length,
+      sent,
+      failed,
+      skipped: candidates.length - eligibleHolders.length,
+      message: deliveryEnabled
+        ? `Delivered QR emails to ${sent} eligible holder(s). ${failed} failed.`
+        : `Email delivery disabled. Simulated QR delivery to ${sent} eligible holder(s). ${failed} failed.`,
+      details: results,
+    };
   }
 }

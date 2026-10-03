@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { useAuth } from "@/hooks/use-auth";
 import { apiGet } from "@/lib/api";
-import { useNavigate } from "react-router";
+import { useNavigate, Navigate } from "react-router";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -12,6 +12,8 @@ import { AdminPassesTab } from "@/features/admin/tabs/AdminPassesTab";
 import { AdminExportTab } from "@/features/admin/tabs/AdminExportTab";
 import { AdminUpdatesTab } from "@/features/admin/tabs/AdminUpdatesTab";
 import { AdminEventsTab } from "@/features/admin/tabs/AdminEventsTab";
+import { AdminEntryRecordsTab } from "@/features/admin/tabs/AdminEntryRecordsTab";
+import { AdminQrDeliveryTab } from "@/features/admin/tabs/AdminQrDeliveryTab";
 import type {
   AdminOverviewStats,
   AdminRegistration,
@@ -36,6 +38,8 @@ import {
   Download,
   Megaphone,
   SlidersHorizontal,
+  DoorOpen,
+  Send,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -67,6 +71,11 @@ export default function Dashboard() {
   const isAdmin = user?.role === "ADMIN";
   const isOrganizer = user?.role === "ORGANIZER";
   const isPrivileged = isAdmin || isOrganizer;
+
+  // ENTRY_OPERATOR must NEVER access Admin Portal or Participant Workspace
+  if (user?.role === "ENTRY_OPERATOR") {
+    return <Navigate to="/entry" replace />;
+  }
 
   // Active Tab
   const [activeTab, setActiveTab] = useState<string>("overview");
@@ -337,19 +346,30 @@ export default function Dashboard() {
                   Event Management
                 </TabsTrigger>
 
-                {/* Pass Orders: STRICTLY ADMIN ONLY */}
+                {/* Festival Pass: STRICTLY ADMIN ONLY */}
                 {isAdmin && (
                   <TabsTrigger
                     value="passes"
                     className="gap-2 text-xs py-1.5 px-3 rounded-lg text-white/70 hover:text-white data-[state=active]:bg-white/[0.1] data-[state=active]:text-white data-[state=active]:shadow-xs transition-colors"
                   >
                     <Ticket className="size-3.5" />
-                    Pass Orders
+                    Festival Pass
                     {stats && (
                       <span className="ml-1 text-[10px] font-semibold bg-white/[0.08] text-white/90 px-1.5 py-0.5 rounded-full border border-white/[0.1]">
                         {stats.totalPassPurchases}
                       </span>
                     )}
+                  </TabsTrigger>
+                )}
+
+                {/* QR Delivery Management: STRICTLY ADMIN ONLY */}
+                {isAdmin && (
+                  <TabsTrigger
+                    value="qr-delivery"
+                    className="gap-2 text-xs py-1.5 px-3 rounded-lg text-white/70 hover:text-white data-[state=active]:bg-white/[0.1] data-[state=active]:text-white data-[state=active]:shadow-xs transition-colors"
+                  >
+                    <Send className="size-3.5 text-purple-400" />
+                    QR Delivery
                   </TabsTrigger>
                 )}
 
@@ -372,6 +392,17 @@ export default function Dashboard() {
                   >
                     <Megaphone className="size-3.5" />
                     Updates & Announcements
+                  </TabsTrigger>
+                )}
+
+                {/* Entry Records / Gate Monitoring: STRICTLY ADMIN ONLY */}
+                {isAdmin && (
+                  <TabsTrigger
+                    value="entry-records"
+                    className="gap-2 text-xs py-1.5 px-3 rounded-lg text-white/70 hover:text-white data-[state=active]:bg-white/[0.1] data-[state=active]:text-white data-[state=active]:shadow-xs transition-colors"
+                  >
+                    <DoorOpen className="size-3.5 text-cyan-400" />
+                    Entry Records
                   </TabsTrigger>
                 )}
 
@@ -450,6 +481,13 @@ export default function Dashboard() {
               </TabsContent>
             )}
 
+            {/* Tab: Dedicated QR Delivery (STRICTLY ADMIN ONLY) */}
+            {isAdmin && (
+              <TabsContent value="qr-delivery" className="mt-0 focus-visible:outline-none">
+                <AdminQrDeliveryTab isAdmin={isAdmin} />
+              </TabsContent>
+            )}
+
             {/* Tab 4: Export Center (STRICTLY ADMIN ONLY) */}
             {isAdmin && (
               <TabsContent value="exports" className="mt-0 focus-visible:outline-none">
@@ -461,6 +499,13 @@ export default function Dashboard() {
             {isAdmin && (
               <TabsContent value="updates" className="mt-0 focus-visible:outline-none">
                 <AdminUpdatesTab isAdmin={isAdmin} />
+              </TabsContent>
+            )}
+
+            {/* Tab: Festival Pass Entry Records (STRICTLY ADMIN ONLY) */}
+            {isAdmin && (
+              <TabsContent value="entry-records" className="mt-0 focus-visible:outline-none">
+                <AdminEntryRecordsTab isAdmin={isAdmin} />
               </TabsContent>
             )}
 

@@ -49,6 +49,52 @@ export const loginHandler = async (
 };
 
 /**
+ * Controller handling strictly Admin Portal login (/admin)
+ * POST /api/auth/admin-login
+ */
+export const adminLoginHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const input: LoginInput = req.body;
+    const result = await AuthService.adminLogin(input);
+
+    res.status(200).json({
+      status: "success",
+      message: "Admin login successful",
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Controller handling strictly Scanner Portal login (/entry)
+ * POST /api/auth/scanner-login
+ */
+export const scannerLoginHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const input: LoginInput = req.body;
+    const result = await AuthService.scannerLogin(input);
+
+    res.status(200).json({
+      status: "success",
+      message: "Scanner login successful",
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
  * Controller retrieving authenticated current user profile
  * GET /api/auth/me
  */

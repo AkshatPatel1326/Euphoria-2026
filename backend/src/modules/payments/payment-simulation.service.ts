@@ -8,6 +8,8 @@ import {
 import { HttpError } from "../../lib/errors";
 import { VerificationService } from "../verification/verification.service";
 import { emailService } from "../verification/email.service";
+import { PassQrService } from "../passes/pass-qr.service";
+import { PassQrEmailService } from "../passes/pass-qr-email.service";
 import type {
   PaymentSimulationInput,
   RegistrationDetail,
@@ -623,6 +625,9 @@ export class PaymentSimulationService {
           },
         });
 
+        // Auto-provision unique ticket numbers and QR tokens for all pass holders
+        await PassQrService.provisionPassHolders(purchase.id, tx);
+
         return {
           passPurchaseId: purchase.id,
           passNumber: purchase.passNumber,
@@ -723,6 +728,9 @@ export class PaymentSimulationService {
               paidAt: new Date(),
             },
           } as any);
+
+          // STEP 9: Automatic Festival Pass QR Email Delivery Hook (Safe / Simulated when disabled)
+          await PassQrEmailService.automaticDeliveryHook(passId);
         }
       } catch (err: any) {
         console.error(

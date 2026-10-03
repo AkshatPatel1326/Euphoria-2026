@@ -162,7 +162,38 @@ export interface AdminPassHolder {
   fullName: string;
   email: string;
   phone: string;
+  ticketNumber?: string | null;
+  isActive?: boolean;
+  hasQr?: boolean;
   createdAt?: string;
+}
+
+export interface AdminPassHolderItem extends AdminPassHolder {
+  isQrReady?: boolean;
+  passPurchase?: {
+    id: string;
+    passNumber: string;
+    status: RegistrationStatus;
+    createdAt: string;
+    pass?: {
+      id: string;
+      name: string;
+    };
+  };
+}
+
+export interface AdminPassHoldersResponse {
+  status: string;
+  data: {
+    holders: AdminPassHolderItem[];
+    pagination: PaginationMeta;
+    summary: {
+      totalHolders: number;
+      qrReadyCount: number;
+      missingEmailCount: number;
+      confirmedCount: number;
+    };
+  };
 }
 
 export interface AdminPassPurchase {

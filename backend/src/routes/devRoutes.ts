@@ -3,6 +3,8 @@ import { HttpError } from "../lib/errors";
 import { emailService } from "../services/emailService";
 import { prisma } from "../lib/prisma";
 import type { PassConfirmationData, RegistrationConfirmationData } from "../services/emailService";
+import { PassQrService } from "../modules/passes/pass-qr.service";
+import { PassEntryService } from "../modules/passes/pass-entry.service";
 
 const router = Router();
 
@@ -173,6 +175,61 @@ router.post("/test-email", async (req: Request, res: Response, next: NextFunctio
     );
   } catch (error) {
     next(error);
+  }
+});
+
+/**
+ * GET /api/dev/pass-holders/:holderId/qr
+ * DEVELOPMENT-ONLY: Generates/retrieves QR for a confirmed PassHolder
+ * Supports JSON dataUrl response or ?format=image for direct PNG viewing
+ */
+router.get("/pass-holders/:holderId/qr", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const holderId = String(req.params.holderId || "");
+    const format = req.query.format as string;
+
+    if (format === "image" || format === "png") {
+      const { qrBuffer, holder } = await PassQrService.getPassHolderQrBuffer(holderId);
+      res.setHeader("Content-Type", "image/png");
+      res.setHeader(
+        "Content-Disposition",
+        `inline; filename="pass-qr-${holder.ticketNumber || holder.id}.png"`
+      );
+      res.status(200).send(qrBuffer);
+      return;
+    }
+
+    const qrResult = await PassQrService.getPassHolderQr(holderId);
+    res.status(200).json({
+      status: "success",
+      data: qrResult,
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/**
+ * POST /api/dev/passes/scan-entry
+ * DEVELOPMENT-ONLY: Test scanner entry validation with Day 2/Day 3 overrides
+ */
+router.post("/passes/scan-entry", async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const { tokenOrTicket, day, gate } = req.body || {};
+    const devUser = {
+      id: "dev-scanner-user",
+      email: "dev-scanner@sageuniversity.edu.in",
+      role: "ADMIN" as any,
+    };
+    const result = await PassEntryService.validateAndRecordEntry({
+      tokenOrTicket: String(tokenOrTicket || ""),
+      day: day !== undefined && day !== null ? Number(day) : undefined,
+      gate: gate ? String(gate) : "Dev Gate",
+      scannerUser: devUser,
+    });
+    res.status(200).json({ status: "success", data: result });
+  } catch (err) {
+    next(err);
   }
 });
 

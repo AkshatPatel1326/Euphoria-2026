@@ -182,6 +182,94 @@ export class AuthService {
   }
 
   /**
+   * Authenticates specifically for Admin Portal (/admin).
+   * Validates credentials and ensures user is strictly ADMIN or ORGANIZER.
+   * Rejects ENTRY_OPERATOR and PARTICIPANT accounts.
+   */
+  public static async adminLogin(input: LoginInput): Promise<AuthResponseData> {
+    const { email, password } = input;
+    if (!email || !email.trim()) throw new HttpError("Email is required", 400);
+    if (!password || !password.trim()) throw new HttpError("Password is required", 400);
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const user = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
+    });
+
+    if (!user || !user.passwordHash) {
+      throw new HttpError("Invalid email or password", 401);
+    }
+
+    const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
+    if (!isPasswordValid) {
+      throw new HttpError("Invalid email or password", 401);
+    }
+
+    // Role check: Only ADMIN and ORGANIZER permitted
+    if (user.role === Role.ENTRY_OPERATOR) {
+      throw new HttpError("Invalid credentials. Scanner/Volunteer accounts cannot log in to the Admin Portal.", 403);
+    }
+    if (user.role !== Role.ADMIN && user.role !== Role.ORGANIZER) {
+      throw new HttpError("Invalid credentials. Admin privileges required.", 403);
+    }
+
+    const token = this.generateToken({
+      id: user.id,
+      email: user.email,
+      role: user.role,
+    });
+
+    return {
+      user: this.toSafeUser(user),
+      token,
+    };
+  }
+
+  /**
+   * Authenticates specifically for Scanner Portal (/entry).
+   * Validates credentials and ensures user is strictly ENTRY_OPERATOR.
+   * Rejects ADMIN, ORGANIZER, and PARTICIPANT accounts.
+   */
+  public static async scannerLogin(input: LoginInput): Promise<AuthResponseData> {
+    const { email, password } = input;
+    if (!email || !email.trim()) throw new HttpError("Email is required", 400);
+    if (!password || !password.trim()) throw new HttpError("Password is required", 400);
+
+    const normalizedEmail = email.trim().toLowerCase();
+    const user = await prisma.user.findUnique({
+      where: { email: normalizedEmail },
+    });
+
+    if (!user || !user.passwordHash) {
+      throw new HttpError("Invalid email or password", 401);
+    }
+
+    const isPasswordValid = await bcrypt.compare(password, user.passwordHash);
+    if (!isPasswordValid) {
+      throw new HttpError("Invalid email or password", 401);
+    }
+
+    // Role check: ONLY ENTRY_OPERATOR permitted
+    if (user.role === Role.ADMIN || user.role === Role.ORGANIZER) {
+      throw new HttpError("Invalid credentials. Admin credentials cannot be used to log into the Scanner Portal.", 403);
+    }
+    if (user.role !== Role.ENTRY_OPERATOR) {
+      throw new HttpError("Invalid credentials. Dedicated Scanner/Volunteer credentials required.", 403);
+    }
+
+    const token = this.generateToken({
+      id: user.id,
+      email: user.email,
+      role: user.role,
+    });
+
+    return {
+      user: this.toSafeUser(user),
+      token,
+    };
+  }
+
+  /**
    * Retrieves the current user profile by user ID
    */
   public static async getCurrentUser(userId: string): Promise<SafeUser> {

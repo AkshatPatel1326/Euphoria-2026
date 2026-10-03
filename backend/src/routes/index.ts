@@ -11,6 +11,7 @@ import verificationRoutes from "../modules/verification/verification.routes";
 import adminRoutes from "../modules/admin/admin.routes";
 import paymentRoutes from "../modules/payments/payment.routes";
 import announcementRoutes from "../modules/announcements/announcement.routes";
+import scannerRoutes from "../modules/scanner/scanner.routes";
 
 const router = Router();
 
@@ -64,6 +65,12 @@ router.use("/verification", verificationRoutes);
  * /api/admin
  */
 router.use("/admin", adminRoutes);
+
+/**
+ * Dedicated Volunteer Entry Scanner Portal routes
+ * /api/scanner (strictly ENTRY_OPERATOR & ADMIN)
+ */
+router.use("/scanner", scannerRoutes);
 
 /**
  * Payment Gateway routes (Easebuzz & Simulation)
