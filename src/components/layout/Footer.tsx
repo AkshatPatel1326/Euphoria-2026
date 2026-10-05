@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import { useNavigate, useLocation } from "react-router";
 import { motion, useInView } from "framer-motion";
-import { ExternalLink, Instagram } from "lucide-react";
+import { ExternalLink, Instagram, MapPin } from "lucide-react";
 import { BlurFade } from "@/components/magicui/blur-fade";
 import { Marquee, MarqueeItem } from "@/components/magicui/marquee";
 
@@ -14,7 +14,7 @@ interface FooterLinkItem {
 const footerLinks: FooterLinkItem[] = [
   { label: "Home", href: "#home" },
   { label: "About", href: "#about" },
-  { label: "Events", href: "#events" },
+  { label: "Events", href: "/events", isRoute: true },
   { label: "Passes", href: "/passes", isRoute: true },
   { label: "Sponsors", href: "#sponsors" },
   { label: "FAQ", href: "#faq" },
@@ -136,6 +136,31 @@ export function Footer() {
   const location = useLocation();
 
   const handleFooterClick = (link: FooterLinkItem) => {
+    if (link.href === "/events") {
+      if (location.pathname === "/events") {
+        document.getElementById("events")?.scrollIntoView({ behavior: "smooth" });
+      } else {
+        navigate("/events");
+        if (["/", "/pro-night"].includes(location.pathname)) {
+          document.getElementById("events")?.scrollIntoView({ behavior: "smooth" });
+        }
+      }
+      return;
+    }
+
+    if (link.href === "#home") {
+      if (location.pathname === "/") {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      } else if (["/events", "/pro-night"].includes(location.pathname)) {
+        navigate("/");
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      } else {
+        navigate("/");
+        setTimeout(() => window.scrollTo({ top: 0, behavior: "instant" }), 50);
+      }
+      return;
+    }
+
     if (link.isRoute || link.href.startsWith("/")) {
       if (location.pathname !== link.href) {
         navigate(link.href);
@@ -144,13 +169,10 @@ export function Footer() {
       return;
     }
 
-    if (location.pathname === "/") {
+    if (["/", "/events", "/pro-night"].includes(location.pathname)) {
       document.querySelector(link.href)?.scrollIntoView({ behavior: "smooth" });
     } else {
-      navigate("/");
-      setTimeout(() => {
-        document.querySelector(link.href)?.scrollIntoView({ behavior: "smooth" });
-      }, 100);
+      navigate("/" + link.href);
     }
   };
 
@@ -226,9 +248,9 @@ export function Footer() {
         <GradientDivider />
 
         <BlurFade inViewMargin="-30px" className="pb-8">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-8 lg:gap-10">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-8 lg:gap-8">
             {/* Brand & Official Link */}
-            <div className="lg:col-span-4 space-y-3">
+            <div className="lg:col-span-3 space-y-3">
               <div className="flex items-center gap-3">
                 <span className="text-lg font-bold tracking-widest text-euphoria-aqua/75">
                   SAGE
@@ -261,7 +283,7 @@ export function Footer() {
             </div>
 
             {/* Navigation */}
-            <div className="lg:col-span-3">
+            <div className="lg:col-span-2">
               <span className="text-xs sm:text-[13px] tracking-[0.25em] uppercase text-white/90 font-bold block mb-3">
                 Navigation
               </span>
@@ -280,7 +302,7 @@ export function Footer() {
             </div>
 
             {/* Contact */}
-            <div className="lg:col-span-3">
+            <div className="lg:col-span-4">
               <span className="text-xs sm:text-[13px] tracking-[0.25em] uppercase text-white/90 font-bold block mb-3">
                 Contact
               </span>
@@ -354,23 +376,117 @@ export function Footer() {
               </div>
             </div>
 
-            {/* Follow Us */}
-            <div className="lg:col-span-2">
-              <span className="text-xs sm:text-[13px] tracking-[0.25em] uppercase text-white/90 font-bold block mb-3">
-                Follow Us
-              </span>
-              <a
-                href="https://www.instagram.com/sage.euphoria/reels/"
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="SAGE Euphoria on Instagram @sage.euphoria (opens in new tab)"
-                className="inline-flex items-center gap-2 text-xs text-white/80 hover:text-euphoria-aqua transition-colors duration-200 group focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-euphoria-aqua/50 rounded py-1"
-              >
-                <Instagram className="size-4 text-white/70 group-hover:text-euphoria-aqua transition-colors shrink-0" />
-                <span className="underline underline-offset-4 decoration-white/30 group-hover:decoration-euphoria-aqua">
-                  @sage.euphoria
+            {/* Our Location & Follow Us */}
+            <div className="lg:col-span-3 space-y-4">
+              <div>
+                <span className="text-xs sm:text-[13px] tracking-[0.25em] uppercase text-white/90 font-bold block mb-3">
+                  Our Location
                 </span>
-              </a>
+                <a
+                  href="https://www.google.com/maps/search/?api=1&query=SAGE+University+Indore"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="View SAGE University Indore location on Google Maps (opens in new tab)"
+                  className="group relative block w-full max-w-[260px] h-[148px] rounded-xl overflow-hidden border border-white/10 bg-euphoria-dark/80 hover:border-euphoria-aqua/40 transition-all duration-300 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-euphoria-aqua/50"
+                >
+                  {/* Styled vector map background */}
+                  <div className="absolute inset-0 bg-[#0c0a17]">
+                    <svg
+                      className="absolute inset-0 w-full h-full opacity-40 group-hover:opacity-50 transition-opacity duration-300"
+                      xmlns="http://www.w3.org/2000/svg"
+                      viewBox="0 0 260 150"
+                      preserveAspectRatio="none"
+                      aria-hidden="true"
+                    >
+                      <defs>
+                        <linearGradient id="mapGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                          <stop offset="0%" stopColor="#176F63" stopOpacity="0.3" />
+                          <stop offset="50%" stopColor="#5B1B52" stopOpacity="0.2" />
+                          <stop offset="100%" stopColor="#0c0a17" stopOpacity="0.9" />
+                        </linearGradient>
+                        <pattern id="mapGrid" width="20" height="20" patternUnits="userSpaceOnUse">
+                          <path d="M 20 0 L 0 0 0 20" fill="none" stroke="rgba(255,255,255,0.06)" strokeWidth="0.5" />
+                        </pattern>
+                      </defs>
+                      <rect width="100%" height="100%" fill="url(#mapGrad)" />
+                      <rect width="100%" height="100%" fill="url(#mapGrid)" />
+                      
+                      {/* Stylized arterial roads representing Indore Bypass Road & Campus entrance */}
+                      <path d="M -20 110 Q 70 80 130 90 T 280 40" fill="none" stroke="rgba(255,255,255,0.18)" strokeWidth="3" strokeLinecap="round" />
+                      <path d="M 130 -10 Q 135 50 130 90 T 115 160" fill="none" stroke="rgba(255,255,255,0.14)" strokeWidth="2.5" strokeLinecap="round" />
+                      <path d="M -10 45 Q 80 55 130 90 T 270 120" fill="none" stroke="rgba(62,238,213,0.22)" strokeWidth="1.5" strokeDasharray="3 3" />
+                      <path d="M 40 160 Q 90 120 130 90 T 210 -10" fill="none" stroke="rgba(175,153,71,0.22)" strokeWidth="1.5" />
+                      
+                      {/* Road label */}
+                      <text x="14" y="128" fill="rgba(255,255,255,0.25)" fontSize="7" fontFamily="sans-serif" letterSpacing="0.5">Indore Bypass Rd</text>
+                    </svg>
+
+                    {/* Ambient glow at marker location */}
+                    <div
+                      className="absolute top-[46px] left-[130px] -translate-x-1/2 -translate-y-1/2 w-16 h-16 rounded-full pointer-events-none"
+                      style={{
+                        background: "radial-gradient(circle, rgba(62,238,213,0.25) 0%, rgba(162,50,160,0.12) 50%, transparent 75%)",
+                      }}
+                    />
+
+                    {/* Animated Pulse Pin Beacon */}
+                    <div className="absolute top-[46px] left-[130px] -translate-x-1/2 -translate-y-1/2 flex items-center justify-center pointer-events-none">
+                      <span className="absolute size-8 rounded-full bg-euphoria-aqua/20 animate-ping opacity-60" />
+                      <span className="absolute size-4 rounded-full bg-euphoria-aqua/40" />
+                      <div className="relative size-6 rounded-full bg-euphoria-darker/90 border border-euphoria-aqua/60 flex items-center justify-center shadow-lg shadow-black/50">
+                        <MapPin className="size-3.5 text-euphoria-aqua" />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Card Overlay Content */}
+                  <div className="relative z-10 h-full flex flex-col justify-between p-2.5">
+                    <div className="flex items-start justify-between">
+                      <span className="text-[9px] font-semibold tracking-wider uppercase px-1.5 py-0.5 rounded bg-black/60 backdrop-blur-xs border border-white/10 text-white/80">
+                        Campus
+                      </span>
+                      <span className="text-[9px] text-euphoria-aqua flex items-center gap-0.5 font-medium group-hover:underline">
+                        Directions
+                        <ExternalLink className="size-2.5" />
+                      </span>
+                    </div>
+
+                    <div className="bg-black/70 backdrop-blur-md rounded-lg p-2 border border-white/10 group-hover:border-white/20 transition-colors">
+                      <p className="text-[11px] font-bold text-white tracking-wide truncate">
+                        SAGE University, Indore
+                      </p>
+                      <p className="text-[9px] text-white/60 truncate">
+                        Kailod Kartal, Indore Bypass Rd
+                      </p>
+                      <div className="mt-1 flex items-center justify-between pt-1 border-t border-white/[0.08]">
+                        <span className="text-[9px] font-semibold tracking-wider text-euphoria-gold uppercase">
+                          GET DIRECTIONS ↗
+                        </span>
+                        <span className="text-[8px] text-white/40">MP 452020</span>
+                      </div>
+                    </div>
+                  </div>
+                </a>
+              </div>
+
+              {/* Follow Us */}
+              <div>
+                <span className="text-[10px] sm:text-[11px] font-bold tracking-[0.15em] uppercase text-white/60 block mb-1.5">
+                  Follow Us
+                </span>
+                <a
+                  href="https://www.instagram.com/sage.euphoria/reels/"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="SAGE Euphoria on Instagram @sage.euphoria (opens in new tab)"
+                  className="inline-flex items-center gap-2 text-xs text-white/80 hover:text-euphoria-aqua transition-colors duration-200 group focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-euphoria-aqua/50 rounded py-0.5"
+                >
+                  <Instagram className="size-4 text-white/70 group-hover:text-euphoria-aqua transition-colors shrink-0" />
+                  <span className="underline underline-offset-4 decoration-white/30 group-hover:decoration-euphoria-aqua">
+                    @sage.euphoria
+                  </span>
+                </a>
+              </div>
             </div>
           </div>
         </BlurFade>

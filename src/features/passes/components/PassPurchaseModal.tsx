@@ -19,7 +19,7 @@ import {
   Users,
 } from "lucide-react";
 import { useNavigate } from "react-router";
-import { apiPost } from "@/lib/api";
+import { apiPost, formatOtpRateLimitMessage } from "@/lib/api";
 import { EuphoriaOtpInput } from "@/features/registrations/components/EuphoriaOtpInput";
 import {
   SAGE_INSTITUTES,
@@ -231,7 +231,7 @@ export function PassPurchaseModal({
       }
       setStep("verify");
     } catch (err) {
-      setApiError(err instanceof Error ? err.message : "Failed to send verification code");
+      setApiError(formatOtpRateLimitMessage(err, "Failed to send verification code"));
     } finally {
       setIsSendingOtp(false);
     }

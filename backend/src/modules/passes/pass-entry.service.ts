@@ -66,7 +66,11 @@ export class PassEntryService {
     const defaultGates = ["Gate 1 (Main Entrance)", "Gate 2 (North)", "Gate 3 (VIP / Staff)"];
 
     // Count today's entries for the resolved active day
-    const currentDayNum = resolved?.day || 1;
+    // If today is resolved and active, use it; otherwise default to the first active festival day
+    const currentDayNum = (resolved && resolved.config.isActive)
+      ? resolved.day
+      : (activeDays.length > 0 ? activeDays[0].day : 2);
+
     const entriesCount = await prisma.passEntry.count({
       where: { day: currentDayNum },
     });
@@ -75,8 +79,8 @@ export class PassEntryService {
       festivalDays: days,
       activeDays,
       currentDay: currentDayNum,
-      currentDayName: FESTIVAL_DAYS_CONFIG[currentDayNum]?.name || "28 OCT 2026",
-      isDayActive: FESTIVAL_DAYS_CONFIG[currentDayNum]?.isActive || true,
+      currentDayName: FESTIVAL_DAYS_CONFIG[currentDayNum]?.name || FESTIVAL_DAYS_CONFIG[2]?.name || "Festival Day",
+      isDayActive: FESTIVAL_DAYS_CONFIG[currentDayNum]?.isActive ?? false,
       suggestedGates: defaultGates,
       totalDayEntries: entriesCount,
     };
@@ -104,7 +108,7 @@ export class PassEntryService {
         message: "INVALID PASS",
         entryAllowed: false,
         day: day || 1,
-        dayName: FESTIVAL_DAYS_CONFIG[day || 1]?.name || "28 OCT 2026",
+        dayName: FESTIVAL_DAYS_CONFIG[day || 1]?.name || "Festival Pass",
         gate,
       };
     }
@@ -267,17 +271,30 @@ export class PassEntryService {
         };
       });
     } catch (err: any) {
-      // Prisma P2002 is Unique constraint violation on [passHolderId, day]
+      // Prisma P2002 (unique constraint violation) or P2034 (transaction write conflict) on [passHolderId, day]
       // This guarantees absolute atomicity when multiple scanners attempt simultaneous entry
-      if (err.code === "P2002") {
-        const raceEntry = await prisma.passEntry.findUnique({
-          where: {
-            passHolderId_day: {
-              passHolderId: holder.id,
-              day: targetDay,
+      const isUniqueConflict =
+        err?.code === "P2002" ||
+        err?.code === "P2034" ||
+        (typeof err?.message === "string" &&
+          (err.message.includes("P2002") ||
+            err.message.includes("Unique constraint failed") ||
+            err.message.includes("PassEntry_passHolderId_day_key")));
+
+      if (isUniqueConflict) {
+        let raceEntry = null;
+        try {
+          raceEntry = await prisma.passEntry.findUnique({
+            where: {
+              passHolderId_day: {
+                passHolderId: holder.id,
+                day: targetDay,
+              },
             },
-          },
-        });
+          });
+        } catch {
+          // Gracefully continue; entryAllowed: false is already guaranteed
+        }
 
         return {
           status: "ALREADY_USED",

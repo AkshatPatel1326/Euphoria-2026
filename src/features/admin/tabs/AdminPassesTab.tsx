@@ -8,6 +8,11 @@ import type {
   PaymentStatus,
   AdminOverviewStats,
 } from "@/types/admin";
+import {
+  getAdminUnifiedStatus,
+  AdminStatusBadge,
+  ADMIN_STATUS_FILTER_OPTIONS,
+} from "@/lib/admin-status";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -137,7 +142,6 @@ export function AdminPassesTab({
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [selectedPassId, setSelectedPassId] = useState<string>("all");
   const [selectedStatus, setSelectedStatus] = useState<string>("all");
-  const [selectedPaymentStatus, setSelectedPaymentStatus] = useState<string>("all");
   const [selectedDateFilter, setSelectedDateFilter] = useState<string>("all");
   const [page, setPage] = useState(1);
   const limit = 15;
@@ -222,17 +226,13 @@ export function AdminPassesTab({
   const totalOrdersCount = overviewStats?.totalPassPurchases ?? pagination.total;
   const confirmedOrdersCount =
     overviewStats?.passesByStatus?.confirmed ??
-    purchases.filter((p) => p.payment?.status === "SUCCESS").length;
+    purchases.filter((p) => getAdminUnifiedStatus(p) === "CONFIRMED").length;
   const pendingOrdersCount =
     overviewStats?.passesByStatus?.pending ??
-    purchases.filter((p) => p.payment?.status === "PENDING").length;
-  const failedOrCancelledOrdersCount = overviewStats
-    ? (overviewStats.passesByStatus?.cancelled ?? 0) +
-      (overviewStats.passesByStatus?.rejected ?? 0)
-    : purchases.filter(
-        (p) =>
-          p.payment?.status === "CANCELLED" || p.payment?.status === "FAILED"
-      ).length;
+    purchases.filter((p) => getAdminUnifiedStatus(p) === "PENDING").length;
+  const failedOrCancelledOrdersCount =
+    overviewStats?.passesByStatus?.failedCancelled ??
+    purchases.filter((p) => getAdminUnifiedStatus(p) === "FAILED_CANCELLED").length;
 
   // Detail Modal & Action Dialog State
   const [activePurchase, setActivePurchase] = useState<AdminPassPurchase | null>(null);
@@ -274,7 +274,6 @@ export function AdminPassesTab({
       if (debouncedSearch) params.append("search", debouncedSearch);
       if (selectedPassId !== "all") params.append("passId", selectedPassId);
       if (selectedStatus !== "all") params.append("status", selectedStatus);
-      if (selectedPaymentStatus !== "all") params.append("paymentStatus", selectedPaymentStatus);
       params.append("page", page.toString());
       params.append("limit", limit.toString());
 
@@ -286,7 +285,7 @@ export function AdminPassesTab({
     } finally {
       setIsLoading(false);
     }
-  }, [debouncedSearch, selectedPassId, selectedStatus, selectedPaymentStatus, page]);
+  }, [debouncedSearch, selectedPassId, selectedStatus, page]);
 
   useEffect(() => {
     fetchPassPurchases();
@@ -342,7 +341,6 @@ export function AdminPassesTab({
       if (search.trim()) params.append("search", search.trim());
       if (selectedPassId !== "all") params.append("passId", selectedPassId);
       if (selectedStatus !== "all") params.append("status", selectedStatus);
-      if (selectedPaymentStatus !== "all") params.append("paymentStatus", selectedPaymentStatus);
 
       const res = await apiGet<ExportPassResponse>(`/admin/pass-purchases/export?${params.toString()}`);
       let data = res.data.passPurchases;
@@ -408,7 +406,6 @@ export function AdminPassesTab({
     setDebouncedSearch("");
     setSelectedPassId("all");
     setSelectedStatus("all");
-    setSelectedPaymentStatus("all");
     setSelectedDateFilter("all");
     setPage(1);
   };
@@ -417,7 +414,6 @@ export function AdminPassesTab({
     (search.trim() !== "" ? 1 : 0) +
     (selectedPassId !== "all" ? 1 : 0) +
     (selectedStatus !== "all" ? 1 : 0) +
-    (selectedPaymentStatus !== "all" ? 1 : 0) +
     (selectedDateFilter !== "all" ? 1 : 0);
 
   const hasActiveFilters = activeFilterCount > 0;
@@ -561,10 +557,18 @@ export function AdminPassesTab({
         </Card>
       )}
 
-      {/* Top Summary Cards (Real Existing Data) */}
+      {/* Top Summary Cards (Authoritative & Interactive) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         {/* Total Orders */}
-        <Card className="border border-white/[0.1] bg-[#16112c] rounded-2xl p-4 shadow-lg shadow-black/25">
+        <Card
+          onClick={() => {
+            setSelectedStatus("all");
+            setPage(1);
+          }}
+          className={`border border-white/[0.1] bg-[#16112c] rounded-2xl p-4 shadow-lg shadow-black/25 cursor-pointer transition-all hover:border-white/20 ${
+            selectedStatus === "all" ? "ring-1 ring-white/30" : ""
+          }`}
+        >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-white/50">Total Orders</span>
             <div className="flex size-7 items-center justify-center rounded-lg bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
@@ -576,7 +580,15 @@ export function AdminPassesTab({
         </Card>
 
         {/* Confirmed */}
-        <Card className="border border-white/[0.1] bg-[#16112c] rounded-2xl p-4 shadow-lg shadow-black/25">
+        <Card
+          onClick={() => {
+            setSelectedStatus((prev) => (prev === "CONFIRMED" ? "all" : "CONFIRMED"));
+            setPage(1);
+          }}
+          className={`border border-white/[0.1] bg-[#16112c] rounded-2xl p-4 shadow-lg shadow-black/25 cursor-pointer transition-all hover:border-emerald-500/30 ${
+            selectedStatus === "CONFIRMED" ? "ring-1 ring-emerald-500/50 bg-emerald-950/20" : ""
+          }`}
+        >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-white/50">Confirmed</span>
             <div className="flex size-7 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
@@ -588,7 +600,15 @@ export function AdminPassesTab({
         </Card>
 
         {/* Pending */}
-        <Card className="border border-white/[0.1] bg-[#16112c] rounded-2xl p-4 shadow-lg shadow-black/25">
+        <Card
+          onClick={() => {
+            setSelectedStatus((prev) => (prev === "PENDING" ? "all" : "PENDING"));
+            setPage(1);
+          }}
+          className={`border border-white/[0.1] bg-[#16112c] rounded-2xl p-4 shadow-lg shadow-black/25 cursor-pointer transition-all hover:border-amber-500/30 ${
+            selectedStatus === "PENDING" ? "ring-1 ring-amber-500/50 bg-amber-950/20" : ""
+          }`}
+        >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-white/50">Pending</span>
             <div className="flex size-7 items-center justify-center rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/30">
@@ -600,7 +620,15 @@ export function AdminPassesTab({
         </Card>
 
         {/* Failed / Cancelled */}
-        <Card className="border border-white/[0.1] bg-[#16112c] rounded-2xl p-4 shadow-lg shadow-black/25">
+        <Card
+          onClick={() => {
+            setSelectedStatus((prev) => (prev === "FAILED_CANCELLED" ? "all" : "FAILED_CANCELLED"));
+            setPage(1);
+          }}
+          className={`border border-white/[0.1] bg-[#16112c] rounded-2xl p-4 shadow-lg shadow-black/25 cursor-pointer transition-all hover:border-rose-500/30 ${
+            selectedStatus === "FAILED_CANCELLED" ? "ring-1 ring-rose-500/50 bg-rose-950/20" : ""
+          }`}
+        >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-white/50">Failed / Cancelled</span>
             <div className="flex size-7 items-center justify-center rounded-lg bg-rose-500/15 text-rose-300 border border-rose-500/30">
@@ -667,8 +695,8 @@ export function AdminPassesTab({
           </div>
         </div>
 
-        {/* Dropdowns */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+        {/* Dropdowns - Simplified to 3 dropdowns without redundant Payment status filter */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
           {/* Pass Type Filter */}
           <Select
             value={selectedPassId}
@@ -702,31 +730,11 @@ export function AdminPassesTab({
               <SelectValue placeholder="All Statuses" />
             </SelectTrigger>
             <SelectContent className="bg-[#16112c] border-white/[0.1] text-white">
-              <SelectItem value="all">All Statuses</SelectItem>
-              <SelectItem value="CONFIRMED">Confirmed</SelectItem>
-              <SelectItem value="PENDING">Pending</SelectItem>
-              <SelectItem value="CANCELLED">Cancelled</SelectItem>
-              <SelectItem value="REJECTED">Rejected</SelectItem>
-            </SelectContent>
-          </Select>
-
-          {/* Payment Status Filter */}
-          <Select
-            value={selectedPaymentStatus}
-            onValueChange={(val) => {
-              setSelectedPaymentStatus(val);
-              setPage(1);
-            }}
-          >
-            <SelectTrigger className="h-8 text-xs bg-white/[0.03] border-white/[0.1] text-white">
-              <SelectValue placeholder="All Payments" />
-            </SelectTrigger>
-            <SelectContent className="bg-[#16112c] border-white/[0.1] text-white">
-              <SelectItem value="all">All Payments</SelectItem>
-              <SelectItem value="SUCCESS">Paid (Success)</SelectItem>
-              <SelectItem value="PENDING">Pending</SelectItem>
-              <SelectItem value="FAILED">Failed</SelectItem>
-              <SelectItem value="CANCELLED">Cancelled</SelectItem>
+              {ADMIN_STATUS_FILTER_OPTIONS.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {opt.label}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
 
@@ -835,28 +843,7 @@ export function AdminPassesTab({
                     {/* Status Badges & Actions */}
                     <div className="flex items-center justify-between pt-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <Badge
-                          variant="outline"
-                          className={
-                            purchase.status === "CONFIRMED"
-                              ? "border-emerald-500/30 text-emerald-300 bg-emerald-500/15 text-[10px] font-semibold"
-                              : purchase.status === "PENDING"
-                              ? "border-amber-500/30 text-amber-300 bg-amber-500/15 text-[10px] font-semibold"
-                              : "border-rose-500/30 text-rose-300 bg-rose-500/15 text-[10px] font-semibold"
-                          }
-                        >
-                          {purchase.status}
-                        </Badge>
-                        <Badge
-                          variant="outline"
-                          className={
-                            purchase.payment?.status === "SUCCESS"
-                              ? "border-emerald-500/30 text-emerald-300 bg-emerald-500/15 text-[10px] font-semibold"
-                              : "border-amber-500/30 text-amber-300 bg-amber-500/15 text-[10px] font-semibold"
-                          }
-                        >
-                          {purchase.payment?.status === "SUCCESS" ? "Paid" : "Pending"}
-                        </Badge>
+                        <AdminStatusBadge record={purchase} />
                         {purchase.payment && (
                           <span className="text-[10px] text-white/45">
                             Last: {formatPaymentDateTime(parsePaymentHistory(purchase.payment, purchase.createdAt).lastPaymentAttempt)}
@@ -893,7 +880,7 @@ export function AdminPassesTab({
                     <TableHead className="font-semibold text-white/80">Pass Type</TableHead>
                     <TableHead className="font-semibold text-white/80">Qty</TableHead>
                     <TableHead className="font-semibold text-white/80">Amount</TableHead>
-                    <TableHead className="font-semibold text-white/80">Order Status</TableHead>
+                    <TableHead className="font-semibold text-white/80">Status</TableHead>
                     <TableHead className="font-semibold text-white/80">Payment</TableHead>
                     <TableHead className="font-semibold text-white/80">Date</TableHead>
                     <TableHead className="font-semibold text-white/80 text-right">Actions</TableHead>
@@ -943,20 +930,9 @@ export function AdminPassesTab({
                           ₹{orderAmount}
                         </TableCell>
 
-                        {/* Order Status */}
-                        <TableCell>
-                          <Badge
-                            variant="outline"
-                            className={
-                              purchase.status === "CONFIRMED"
-                                ? "border-emerald-500/30 text-emerald-300 bg-emerald-500/15 font-semibold text-[10px]"
-                                : purchase.status === "PENDING"
-                                ? "border-amber-500/30 text-amber-300 bg-amber-500/15 font-semibold text-[10px]"
-                                : "border-rose-500/30 text-rose-300 bg-rose-500/15 font-semibold text-[10px]"
-                            }
-                          >
-                            {purchase.status}
-                          </Badge>
+                        {/* Status */}
+                        <TableCell className="whitespace-nowrap">
+                          <AdminStatusBadge record={purchase} />
                         </TableCell>
 
                         {/* Payment */}

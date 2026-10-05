@@ -1,13 +1,17 @@
 import "dotenv/config";
 import app from "./app";
+import { SponsorService } from "./modules/catalog/sponsor.service";
 
 // Euphoria Backend Server instance
 
 const PORT = process.env.PORT ? parseInt(process.env.PORT, 10) : 5000;
 
-const server = app.listen(PORT, () => {
+const server = app.listen(PORT, async () => {
   console.log(`🚀 Euphoria Backend Server running on http://localhost:${PORT}`);
   console.log(`📡 Health check available at: http://localhost:${PORT}/api/health`);
+
+  // Ensure default 2026 partner sponsors are populated in database
+  await SponsorService.syncInitial2026Sponsors();
 });
 
 // Graceful shutdown handling

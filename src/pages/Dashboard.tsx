@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { useAuth } from "@/hooks/use-auth";
 import { apiGet } from "@/lib/api";
-import { useNavigate, Navigate } from "react-router";
+import { useNavigate, Navigate, useLocation, useSearchParams } from "react-router";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -13,7 +13,11 @@ import { AdminExportTab } from "@/features/admin/tabs/AdminExportTab";
 import { AdminUpdatesTab } from "@/features/admin/tabs/AdminUpdatesTab";
 import { AdminEventsTab } from "@/features/admin/tabs/AdminEventsTab";
 import { AdminEntryRecordsTab } from "@/features/admin/tabs/AdminEntryRecordsTab";
-import { AdminQrDeliveryTab } from "@/features/admin/tabs/AdminQrDeliveryTab";
+import { AdminSponsorsTab } from "@/features/admin/tabs/AdminSponsorsTab";
+import {
+  AdminPassManagementTab,
+  PassManagementSubTab,
+} from "@/features/admin/tabs/AdminPassManagementTab";
 import type {
   AdminOverviewStats,
   AdminRegistration,
@@ -40,6 +44,8 @@ import {
   SlidersHorizontal,
   DoorOpen,
   Send,
+  UserCheck,
+  Layers,
 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -65,7 +71,9 @@ interface ParticipantRegistration {
 }
 
 export default function Dashboard() {
-  const { user, logout } = useAuth();
+  const location = useLocation();
+  const portal = location.pathname.startsWith("/admin") ? "admin" : "general";
+  const { user, logout } = useAuth(portal);
   const navigate = useNavigate();
 
   const isAdmin = user?.role === "ADMIN";
@@ -77,8 +85,34 @@ export default function Dashboard() {
     return <Navigate to="/entry" replace />;
   }
 
-  // Active Tab
+  // Search params & Active Tab
+  const [searchParams] = useSearchParams();
   const [activeTab, setActiveTab] = useState<string>("overview");
+  const [passManagementSubTab, setPassManagementSubTab] = useState<PassManagementSubTab>("qr-delivery");
+
+  // Sync tab with URL search params on mount or param change (backward-compatible redirects)
+  useEffect(() => {
+    const tabParam = searchParams.get("tab");
+    const subTabParam = searchParams.get("subtab");
+
+    if (tabParam === "qr-delivery") {
+      setActiveTab("pass-management");
+      setPassManagementSubTab("qr-delivery");
+    } else if (tabParam === "sponsored-passes" || tabParam === "sponsored") {
+      setActiveTab("pass-management");
+      setPassManagementSubTab("sponsored");
+    } else if (tabParam === "manual-pass" || tabParam === "manual") {
+      setActiveTab("pass-management");
+      setPassManagementSubTab("manual");
+    } else if (tabParam === "pass-management") {
+      setActiveTab("pass-management");
+      if (subTabParam === "sponsored" || subTabParam === "manual" || subTabParam === "qr-delivery") {
+        setPassManagementSubTab(subTabParam);
+      }
+    } else if (tabParam) {
+      setActiveTab(tabParam);
+    }
+  }, [searchParams]);
 
   // Admin Portal State
   const [stats, setStats] = useState<AdminOverviewStats | null>(null);
@@ -362,14 +396,14 @@ export default function Dashboard() {
                   </TabsTrigger>
                 )}
 
-                {/* QR Delivery Management: STRICTLY ADMIN ONLY */}
+                {/* Pass Management: STRICTLY ADMIN ONLY */}
                 {isAdmin && (
                   <TabsTrigger
-                    value="qr-delivery"
+                    value="pass-management"
                     className="gap-2 text-xs py-1.5 px-3 rounded-lg text-white/70 hover:text-white data-[state=active]:bg-white/[0.1] data-[state=active]:text-white data-[state=active]:shadow-xs transition-colors"
                   >
-                    <Send className="size-3.5 text-purple-400" />
-                    QR Delivery
+                    <Layers className="size-3.5 text-purple-400" />
+                    Pass Management
                   </TabsTrigger>
                 )}
 
@@ -403,6 +437,17 @@ export default function Dashboard() {
                   >
                     <DoorOpen className="size-3.5 text-cyan-400" />
                     Entry Records
+                  </TabsTrigger>
+                )}
+
+                {/* Current Sponsors Management: STRICTLY ADMIN ONLY */}
+                {isAdmin && (
+                  <TabsTrigger
+                    value="sponsors"
+                    className="gap-2 text-xs py-1.5 px-3 rounded-lg text-white/70 hover:text-white data-[state=active]:bg-white/[0.1] data-[state=active]:text-white data-[state=active]:shadow-xs transition-colors"
+                  >
+                    <Building2 className="size-3.5 text-amber-400" />
+                    Current Sponsors
                   </TabsTrigger>
                 )}
 
@@ -481,10 +526,14 @@ export default function Dashboard() {
               </TabsContent>
             )}
 
-            {/* Tab: Dedicated QR Delivery (STRICTLY ADMIN ONLY) */}
+            {/* Tab: Pass Management (STRICTLY ADMIN ONLY) */}
             {isAdmin && (
-              <TabsContent value="qr-delivery" className="mt-0 focus-visible:outline-none">
-                <AdminQrDeliveryTab isAdmin={isAdmin} />
+              <TabsContent value="pass-management" className="mt-0 focus-visible:outline-none">
+                <AdminPassManagementTab
+                  isAdmin={isAdmin}
+                  initialSubTab={passManagementSubTab}
+                  onSubTabChange={(sub) => setPassManagementSubTab(sub)}
+                />
               </TabsContent>
             )}
 
@@ -506,6 +555,13 @@ export default function Dashboard() {
             {isAdmin && (
               <TabsContent value="entry-records" className="mt-0 focus-visible:outline-none">
                 <AdminEntryRecordsTab isAdmin={isAdmin} />
+              </TabsContent>
+            )}
+
+            {/* Tab: Sponsors Management (STRICTLY ADMIN ONLY) */}
+            {isAdmin && (
+              <TabsContent value="sponsors" className="mt-0 focus-visible:outline-none">
+                <AdminSponsorsTab isAdmin={isAdmin} />
               </TabsContent>
             )}
 

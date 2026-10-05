@@ -1,0 +1,28 @@
+# robots.txt for https://euphoria.sageuniversity.in
+
+User-agent: *
+Allow: /
+Allow: /events/
+Allow: /passes
+Allow: /pass
+Allow: /assets/
+Allow: /manifest.webmanifest
+
+# Disallow private, auth, admin, scanner, and transactional routes
+Disallow: /admin
+Disallow: /admin/
+Disallow: /admin/login
+Disallow: /dashboard
+Disallow: /dashboard/
+Disallow: /scanner
+Disallow: /scanner/
+Disallow: /scanner/login
+Disallow: /entry
+Disallow: /entry/
+Disallow: /entry/login
+Disallow: /auth
+Disallow: /auth/
+Disallow: /payment/
+Disallow: /api/
+
+Sitemap: https://euphoria.sageuniversity.in/sitemap.xml

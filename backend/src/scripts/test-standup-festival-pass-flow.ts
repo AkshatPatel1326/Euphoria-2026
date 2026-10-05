@@ -64,8 +64,8 @@ async function runTests() {
   if (invalidRes.valid) throw new Error("Expected non-existent pass to be rejected");
   console.log(`   ✓ Non-existent pass rejected: "${invalidRes.message}"`);
 
-  // Test unrelated event with valid pass
-  const otherEventRes = await PassService.validatePassCoupon(testPassNumber, "test-event-easebuzz-sandbox");
+  // Test unrelated event with valid pass (Battle of Bands)
+  const otherEventRes = await PassService.validatePassCoupon(testPassNumber, "cultural-4");
   if (otherEventRes.valid) throw new Error("Expected valid pass to be rejected for non-standup event");
   console.log(`   ✓ Unrelated event rejected: "${otherEventRes.message}"`);
 

@@ -14,6 +14,11 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
+  getAdminUnifiedStatus,
+  AdminStatusBadge,
+  ADMIN_STATUS_FILTER_OPTIONS,
+} from "@/lib/admin-status";
+import {
   Select,
   SelectContent,
   SelectItem,
@@ -100,7 +105,6 @@ export function AdminRegistrationsTab({
   const [selectedEventId, setSelectedEventId] = useState<string>("all");
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>("all");
   const [selectedStatus, setSelectedStatus] = useState<string>("all");
-  const [selectedPaymentStatus, setSelectedPaymentStatus] = useState<string>("all");
   const [page, setPage] = useState(1);
   const limit = 15;
 
@@ -164,7 +168,6 @@ export function AdminRegistrationsTab({
       if (selectedEventId !== "all") params.append("eventId", selectedEventId);
       if (selectedCategoryId !== "all") params.append("categoryId", selectedCategoryId);
       if (selectedStatus !== "all") params.append("status", selectedStatus);
-      if (selectedPaymentStatus !== "all") params.append("paymentStatus", selectedPaymentStatus);
       params.append("page", page.toString());
       params.append("limit", limit.toString());
 
@@ -176,7 +179,7 @@ export function AdminRegistrationsTab({
     } finally {
       setIsLoading(false);
     }
-  }, [debouncedSearch, selectedEventId, selectedCategoryId, selectedStatus, selectedPaymentStatus, page]);
+  }, [debouncedSearch, selectedEventId, selectedCategoryId, selectedStatus, page]);
 
   useEffect(() => {
     fetchRegistrations();
@@ -236,7 +239,6 @@ export function AdminRegistrationsTab({
       if (selectedEventId !== "all") params.append("eventId", selectedEventId);
       if (selectedCategoryId !== "all") params.append("categoryId", selectedCategoryId);
       if (selectedStatus !== "all") params.append("status", selectedStatus);
-      if (selectedPaymentStatus !== "all") params.append("paymentStatus", selectedPaymentStatus);
 
       const res = await apiGet<ExportResponse>(`/admin/registrations/export?${params.toString()}`);
       const data = res.data.registrations;
@@ -267,6 +269,7 @@ export function AdminRegistrationsTab({
         "Registration Type",
         "Team Name",
         "Team Members",
+        "Admin Status",
         "Registration Status",
         "Payment Status",
         "Amount (INR)",
@@ -288,6 +291,7 @@ export function AdminRegistrationsTab({
           (r.selectedOptions && r.selectedOptions.length > 0
             ? r.selectedOptions.reduce((acc, opt) => acc + opt.price, 0)
             : r.event?.fee ?? 0);
+        const unified = getAdminUnifiedStatus(r);
 
         return [
           escapeCSV(r.registrationNumber),
@@ -309,6 +313,7 @@ export function AdminRegistrationsTab({
           escapeCSV(r.event?.registrationType || ""),
           escapeCSV(r.team?.name || ""),
           escapeCSV(teamMembers),
+          escapeCSV(unified === "FAILED_CANCELLED" ? "FAILED / CANCELLED" : unified),
           escapeCSV(r.status),
           escapeCSV(r.payment?.status || "UNPAID"),
           escapeCSV(calcAmount),
@@ -346,7 +351,6 @@ export function AdminRegistrationsTab({
     setSelectedEventId("all");
     setSelectedCategoryId("all");
     setSelectedStatus("all");
-    setSelectedPaymentStatus("all");
     setPage(1);
   };
 
@@ -354,23 +358,18 @@ export function AdminRegistrationsTab({
     (search.trim() !== "" ? 1 : 0) +
     (selectedEventId !== "all" ? 1 : 0) +
     (selectedCategoryId !== "all" ? 1 : 0) +
-    (selectedStatus !== "all" ? 1 : 0) +
-    (selectedPaymentStatus !== "all" ? 1 : 0);
+    (selectedStatus !== "all" ? 1 : 0);
 
   const hasActiveFilters = activeFilterCount > 0;
 
-  // Calculate summary metrics safely from real existing data
+  // Calculate summary metrics safely from real authoritative data
   const totalRegistrationsCount = overviewStats?.totalRegistrations ?? pagination.total;
-  const confirmedCount =
-    overviewStats?.registrationsByStatus?.confirmed ??
-    registrations.filter((r) => r.status === "CONFIRMED").length;
-  const pendingCount =
-    overviewStats?.registrationsByStatus?.pending ??
-    registrations.filter((r) => r.status === "PENDING").length;
-  const failedOrCancelledCount = overviewStats
-    ? (overviewStats.registrationsByStatus?.cancelled ?? 0) +
-      (overviewStats.registrationsByStatus?.rejected ?? 0)
-    : registrations.filter((r) => r.status === "CANCELLED" || r.status === "REJECTED").length;
+  const confirmedCount = overviewStats?.registrationsByStatus?.confirmed ?? 0;
+  const pendingCount = overviewStats?.registrationsByStatus?.pending ?? 0;
+  const failedOrCancelledCount =
+    overviewStats?.registrationsByStatus?.failedCancelled ??
+    ((overviewStats?.registrationsByStatus?.cancelled ?? 0) +
+      (overviewStats?.registrationsByStatus?.rejected ?? 0));
 
   const renderStatusBadge = (status: RegistrationStatus) => {
     switch (status) {
@@ -488,10 +487,20 @@ export function AdminRegistrationsTab({
         </div>
       </div>
 
-      {/* 2. Top Summary KPI Cards (Real Existing Values Only) */}
+      {/* 2. Top Summary KPI Cards (Interactive Authoritative Statuses) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         {/* Total Registrations */}
-        <Card className="rounded-2xl border border-white/[0.1] bg-[#16112c] p-4 shadow-lg shadow-black/25">
+        <Card
+          onClick={() => {
+            setSelectedStatus("all");
+            setPage(1);
+          }}
+          className={`rounded-2xl border p-4 shadow-lg shadow-black/25 cursor-pointer transition-all ${
+            selectedStatus === "all"
+              ? "border-purple-500/50 bg-[#1c1538] ring-1 ring-purple-500/30"
+              : "border-white/[0.1] bg-[#16112c] hover:border-white/[0.2] hover:bg-white/[0.02]"
+          }`}
+        >
           <div className="flex items-center justify-between">
             <p className="text-xs font-medium text-white/60 uppercase tracking-wider">Total Registrations</p>
             <div className="p-2 rounded-xl bg-purple-500/10 border border-purple-500/20 text-purple-400">
@@ -506,7 +515,17 @@ export function AdminRegistrationsTab({
         </Card>
 
         {/* Confirmed */}
-        <Card className="rounded-2xl border border-white/[0.1] bg-[#16112c] p-4 shadow-lg shadow-black/25">
+        <Card
+          onClick={() => {
+            setSelectedStatus((prev) => (prev === "CONFIRMED" ? "all" : "CONFIRMED"));
+            setPage(1);
+          }}
+          className={`rounded-2xl border p-4 shadow-lg shadow-black/25 cursor-pointer transition-all ${
+            selectedStatus === "CONFIRMED"
+              ? "border-emerald-500/50 bg-emerald-950/20 ring-1 ring-emerald-500/30"
+              : "border-white/[0.1] bg-[#16112c] hover:border-white/[0.2] hover:bg-white/[0.02]"
+          }`}
+        >
           <div className="flex items-center justify-between">
             <p className="text-xs font-medium text-white/60 uppercase tracking-wider">Confirmed</p>
             <div className="p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
@@ -521,7 +540,17 @@ export function AdminRegistrationsTab({
         </Card>
 
         {/* Pending */}
-        <Card className="rounded-2xl border border-white/[0.1] bg-[#16112c] p-4 shadow-lg shadow-black/25">
+        <Card
+          onClick={() => {
+            setSelectedStatus((prev) => (prev === "PENDING" ? "all" : "PENDING"));
+            setPage(1);
+          }}
+          className={`rounded-2xl border p-4 shadow-lg shadow-black/25 cursor-pointer transition-all ${
+            selectedStatus === "PENDING"
+              ? "border-amber-500/50 bg-amber-950/20 ring-1 ring-amber-500/30"
+              : "border-white/[0.1] bg-[#16112c] hover:border-white/[0.2] hover:bg-white/[0.02]"
+          }`}
+        >
           <div className="flex items-center justify-between">
             <p className="text-xs font-medium text-white/60 uppercase tracking-wider">Pending</p>
             <div className="p-2 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-400">
@@ -536,7 +565,17 @@ export function AdminRegistrationsTab({
         </Card>
 
         {/* Failed / Cancelled */}
-        <Card className="rounded-2xl border border-white/[0.1] bg-[#16112c] p-4 shadow-lg shadow-black/25">
+        <Card
+          onClick={() => {
+            setSelectedStatus((prev) => (prev === "FAILED_CANCELLED" ? "all" : "FAILED_CANCELLED"));
+            setPage(1);
+          }}
+          className={`rounded-2xl border p-4 shadow-lg shadow-black/25 cursor-pointer transition-all ${
+            selectedStatus === "FAILED_CANCELLED"
+              ? "border-rose-500/50 bg-rose-950/20 ring-1 ring-rose-500/30"
+              : "border-white/[0.1] bg-[#16112c] hover:border-white/[0.2] hover:bg-white/[0.02]"
+          }`}
+        >
           <div className="flex items-center justify-between">
             <p className="text-xs font-medium text-white/60 uppercase tracking-wider">Failed / Cancelled</p>
             <div className="p-2 rounded-xl bg-rose-500/10 border border-rose-500/20 text-rose-400">
@@ -606,8 +645,8 @@ export function AdminRegistrationsTab({
           </div>
         </div>
 
-        {/* Filter Dropdowns */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 pt-1">
+        {/* Filter Dropdowns — 3 Clear Columns: Category, Event, Status */}
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
           {/* Category Filter */}
           <Select
             value={selectedCategoryId}
@@ -673,31 +712,11 @@ export function AdminRegistrationsTab({
               <SelectValue placeholder="All Statuses" />
             </SelectTrigger>
             <SelectContent className="bg-[#16112c] border-white/[0.1] text-white">
-              <SelectItem value="all">All Statuses</SelectItem>
-              <SelectItem value="CONFIRMED">Confirmed</SelectItem>
-              <SelectItem value="PENDING">Pending</SelectItem>
-              <SelectItem value="CANCELLED">Cancelled</SelectItem>
-              <SelectItem value="REJECTED">Rejected</SelectItem>
-            </SelectContent>
-          </Select>
-
-          {/* Payment Status Filter */}
-          <Select
-            value={selectedPaymentStatus}
-            onValueChange={(val) => {
-              setSelectedPaymentStatus(val);
-              setPage(1);
-            }}
-          >
-            <SelectTrigger className="h-8 text-xs bg-white/[0.03] border-white/[0.1] text-white">
-              <SelectValue placeholder="All Payments" />
-            </SelectTrigger>
-            <SelectContent className="bg-[#16112c] border-white/[0.1] text-white">
-              <SelectItem value="all">All Payments</SelectItem>
-              <SelectItem value="SUCCESS">Paid (Success)</SelectItem>
-              <SelectItem value="PENDING">Pending</SelectItem>
-              <SelectItem value="FAILED">Failed</SelectItem>
-              <SelectItem value="CANCELLED">Cancelled</SelectItem>
+              {ADMIN_STATUS_FILTER_OPTIONS.map((opt) => (
+                <SelectItem key={opt.value} value={opt.value}>
+                  {opt.label}
+                </SelectItem>
+              ))}
             </SelectContent>
           </Select>
         </div>
@@ -744,7 +763,7 @@ export function AdminRegistrationsTab({
                     <span className="font-mono text-xs font-semibold text-pink-300 bg-pink-500/10 px-2 py-0.5 rounded border border-pink-500/20">
                       {reg.registrationNumber}
                     </span>
-                    <div>{renderStatusBadge(reg.status)}</div>
+                    <div><AdminStatusBadge record={reg} /></div>
                   </div>
 
                   {/* Participant & Team */}
@@ -1020,7 +1039,7 @@ export function AdminRegistrationsTab({
 
                       {/* Status */}
                       <TableCell className="whitespace-nowrap">
-                        {renderStatusBadge(reg.status)}
+                        <AdminStatusBadge record={reg} />
                       </TableCell>
 
                       {/* Payment */}

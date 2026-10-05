@@ -13,10 +13,63 @@ app.set("trust proxy", 1);
 // Disable technological fingerprinting
 app.disable("x-powered-by");
 
-// Standard security headers
+// Standard security headers with Content Security Policy in REPORT-ONLY mode
+// NOTE: reportOnly: true ensures that NO existing resources, payments, or analytics are blocked.
 app.use(
   helmet({
-    contentSecurityPolicy: false,
+    contentSecurityPolicy: {
+      reportOnly: true,
+      directives: {
+        defaultSrc: ["'self'"],
+        scriptSrc: [
+          "'self'",
+          "'unsafe-inline'",
+          "'unsafe-eval'",
+          "https://www.googletagmanager.com",
+          "https://www.google-analytics.com",
+          "https://ssl.google-analytics.com",
+          "https://tagmanager.google.com",
+        ],
+        styleSrc: ["'self'", "'unsafe-inline'"],
+        imgSrc: [
+          "'self'",
+          "data:",
+          "blob:",
+          "https://euphoria.sageuniversity.in",
+          "https://*.googletagmanager.com",
+          "https://*.google-analytics.com",
+          "https://*.google.com",
+          "https://*.google.co.in",
+          "https://*.gstatic.com",
+          "https://i.ytimg.com",
+        ],
+        fontSrc: ["'self'", "data:"],
+        connectSrc: [
+          "'self'",
+          "https://euphoria.sageuniversity.in",
+          "https://*.google-analytics.com",
+          "https://*.analytics.google.com",
+          "https://*.googletagmanager.com",
+          "https://stats.g.doubleclick.net",
+          "https://*.easebuzz.in",
+          "ws:",
+          "wss:",
+        ],
+        frameSrc: [
+          "'self'",
+          "https://www.googletagmanager.com",
+          "https://www.youtube-nocookie.com",
+          "https://www.youtube.com",
+          "https://pay.easebuzz.in",
+          "https://testpay.easebuzz.in",
+          "https://*.easebuzz.in",
+        ],
+        objectSrc: ["'none'"],
+        baseUri: ["'self'"],
+        formAction: ["'self'", "https://*.easebuzz.in"],
+        upgradeInsecureRequests: [],
+      },
+    },
     crossOriginEmbedderPolicy: false,
   })
 );
@@ -45,9 +98,9 @@ app.use(
   })
 );
 
-// Body Parsing Middleware with bounded payload limits (prevents memory DoS)
-app.use(express.json({ limit: "100kb" }));
-app.use(express.urlencoded({ extended: true, limit: "100kb" }));
+// Body Parsing Middleware with bounded payload limits (allows bulk Excel uploads up to 10MB)
+app.use(express.json({ limit: "10mb" }));
+app.use(express.urlencoded({ extended: true, limit: "10mb" }));
 
 // Apply general rate limiter across all /api endpoints
 app.use("/api", generalLimiter);

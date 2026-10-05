@@ -45,7 +45,7 @@ import {
   Info,
   ChevronLeft,
   ChevronRight,
-  Sparkles,
+  Download,
 } from "lucide-react";
 import { apiGet, apiPost } from "@/lib/api";
 import { toast } from "sonner";
@@ -168,6 +168,137 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
     message: string;
     timestamp: Date;
   } | null>(null);
+
+  // ── 6. Recover / Resend Existing QR by Order ID (Feature #7) ──
+  const [recoveryOrderId, setRecoveryOrderId] = useState("");
+  const [isSearchingRecovery, setIsSearchingRecovery] = useState(false);
+  const [recoveredPass, setRecoveredPass] = useState<any | null>(null);
+  const [recoveryError, setRecoveryError] = useState<string | null>(null);
+  const [isConfirmResendOpen, setIsConfirmResendOpen] = useState(false);
+  const [targetResendHolder, setTargetResendHolder] = useState<any | null>(null);
+  const [isResendingRecovery, setIsResendingRecovery] = useState(false);
+
+  const handleSearchRecovery = async () => {
+    const cleanId = recoveryOrderId.trim();
+    if (!cleanId) {
+      toast.error("Please enter an Order ID to search.");
+      return;
+    }
+    setIsSearchingRecovery(true);
+    setRecoveryError(null);
+    setRecoveredPass(null);
+    try {
+      const res = await apiGet<{
+        status: string;
+        data: any;
+      }>(`/admin/pass-qr/recover?orderId=${encodeURIComponent(cleanId)}`);
+      setRecoveredPass(res.data);
+      toast.success(`Found pass for ${res.data.fullName} (${res.data.orderId})`);
+    } catch (err: any) {
+      const msg = err.message || "No pass found for the specified Order ID.";
+      setRecoveryError(msg);
+      toast.error(msg);
+    } finally {
+      setIsSearchingRecovery(false);
+    }
+  };
+
+  const handleClearRecovery = () => {
+    setRecoveryOrderId("");
+    setRecoveredPass(null);
+    setRecoveryError(null);
+  };
+
+  const handleDownloadRecoveredQr = async (holder: any, orderId: string) => {
+    try {
+      const res = await apiGet<{ status: string; data: { qrDataUrl: string } }>(
+        `/admin/pass-holders/${holder.id}/qr`
+      );
+      const dataUrl = res.data?.qrDataUrl;
+      if (!dataUrl) {
+        toast.error("Could not load QR code image for download.");
+        return;
+      }
+      const filename = `${orderId}-QR.png`;
+      const link = document.createElement("a");
+      link.href = dataUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      toast.success(`Downloaded ${filename}`);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to download QR code");
+    }
+  };
+
+  const handleOpenRecoveredViewQr = async (holder: any) => {
+    const mockHolder: AdminPassHolderItem = {
+      id: holder.id,
+      holderIndex: holder.holderIndex || 1,
+      fullName: holder.fullName,
+      email: holder.email,
+      phone: holder.phone,
+      ticketNumber: holder.ticketNumber,
+      hasQr: true,
+      isQrReady: true,
+      isActive: true,
+      passPurchaseId: recoveredPass?.id || "",
+      passPurchase: {
+        id: recoveredPass?.id || "",
+        passNumber: recoveredPass?.orderId || "",
+        status: (recoveredPass?.status || "CONFIRMED") as any,
+        createdAt: recoveredPass?.createdAt || new Date().toISOString(),
+        pass: {
+          id: recoveredPass?.id || "",
+          name: recoveredPass?.passName || "Festival Pass",
+        },
+      },
+      createdAt: recoveredPass?.createdAt || new Date().toISOString(),
+    };
+    handleOpenViewQr(mockHolder);
+  };
+
+  const handleOpenResendConfirm = (holder: any) => {
+    setTargetResendHolder(holder);
+    setIsConfirmResendOpen(true);
+  };
+
+  const handleExecuteRecoveredResend = async () => {
+    if (!targetResendHolder) return;
+    setIsResendingRecovery(true);
+    try {
+      const res = await apiPost<{
+        status: string;
+        simulated: boolean;
+        message: string;
+        preview: any;
+      }>(`/admin/pass-holders/${targetResendHolder.id}/send-qr`, {
+        isResend: true,
+      });
+
+      setIsConfirmResendOpen(false);
+      setSessionSentHolders((prev) => {
+        const next = new Map(prev);
+        next.set(targetResendHolder.id, {
+          status: res.status || "SENT",
+          message: res.message || "Dispatched",
+          timestamp: new Date(),
+        });
+        return next;
+      });
+
+      toast.success(
+        res.simulated
+          ? `Simulated QR resend for ${targetResendHolder.fullName}. No real emails sent.`
+          : `QR email resent to ${targetResendHolder.email}.`
+      );
+    } catch (err: any) {
+      toast.error(err.message || "Failed to resend QR email to pass holder");
+    } finally {
+      setIsResendingRecovery(false);
+    }
+  };
 
   // Debounce search input
   useEffect(() => {
@@ -586,7 +717,7 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
             disabled={isLoading || summary.qrReadyCount === 0}
             className="cursor-pointer bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-semibold text-xs h-9 shadow-lg shadow-purple-500/20 gap-1.5"
           >
-            <Sparkles className="size-3.5" />
+            <Send className="size-3.5" />
             Send QR to All ({summary.qrReadyCount})
           </Button>
         </div>
@@ -634,12 +765,12 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
 
         <Card className="border border-white/[0.08] bg-[#16112c] p-4 shadow-lg">
           <span className="text-[11px] font-bold uppercase tracking-wider text-white/50 block">
-            Confirmed Orders
+            Confirmed Pass Holders
           </span>
           <div className="mt-2 flex items-baseline justify-between">
             <span className="text-2xl font-black text-cyan-300">{summary.confirmedCount}</span>
             <Badge variant="outline" className="text-[10px] border-cyan-500/30 text-cyan-400 bg-cyan-500/10">
-              Paid
+              Paid Passes
             </Badge>
           </div>
         </Card>
@@ -656,6 +787,201 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
           </div>
         </Card>
       </div>
+
+      {/* ── Recover / Resend Existing QR by Order ID ── */}
+      <Card className="border border-purple-500/25 bg-gradient-to-r from-[#181033] via-[#140f26] to-[#120e24] p-5 rounded-2xl shadow-xl shadow-purple-950/20">
+        <div className="flex flex-col gap-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-lg bg-purple-500/20 text-purple-400">
+                <Search className="size-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-white tracking-tight">
+                  Recover / Resend QR
+                </h3>
+                <p className="text-xs text-white/60">
+                  Find an existing Festival Pass by Order ID and resend the same QR.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Search Form */}
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleSearchRecovery();
+            }}
+            className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2"
+          >
+            <div className="relative flex-1">
+              <Input
+                value={recoveryOrderId}
+                onChange={(e) => {
+                  setRecoveryOrderId(e.target.value);
+                  if (recoveryError) setRecoveryError(null);
+                }}
+                placeholder="EUPH-2026-PAS-XXXXXX"
+                className="bg-[#100c1f] border-white/15 text-white font-mono text-xs h-10 uppercase placeholder:normal-case placeholder:font-sans placeholder:text-white/30"
+              />
+            </div>
+            <Button
+              type="submit"
+              disabled={isSearchingRecovery || !recoveryOrderId.trim()}
+              className="bg-purple-600 hover:bg-purple-500 text-white font-semibold text-xs h-10 px-4 gap-1.5 cursor-pointer shadow-md shadow-purple-600/20"
+            >
+              {isSearchingRecovery ? (
+                <>
+                  <Loader2 className="size-3.5 animate-spin" />
+                  Searching...
+                </>
+              ) : (
+                <>
+                  <Search className="size-3.5" />
+                  Find Pass
+                </>
+              )}
+            </Button>
+            {recoveredPass && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={handleClearRecovery}
+                className="border-white/10 text-white/60 hover:text-white text-xs h-10 px-3 cursor-pointer"
+              >
+                Clear
+              </Button>
+            )}
+          </form>
+
+          {/* Error Message if any */}
+          {recoveryError && (
+            <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
+              <AlertTriangle className="size-4 shrink-0 text-rose-400" />
+              <span>{recoveryError}</span>
+            </div>
+          )}
+
+          {/* Recovered Pass Result Card */}
+          {recoveredPass && (
+            <div className="p-4 rounded-xl bg-[#0e0a1a] border border-purple-500/30 space-y-4 animate-in fade-in slide-in-from-top-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
+                <div className="flex items-center gap-2">
+                  <CheckCircle2 className="size-4 text-emerald-400" />
+                  <span className="text-xs font-bold text-white uppercase tracking-wider">
+                    Existing Pass Identified
+                  </span>
+                  <Badge variant="outline" className="text-[10px] border-emerald-500/30 text-emerald-300 bg-emerald-500/10">
+                    {recoveredPass.status}
+                  </Badge>
+                  <Badge variant="outline" className="text-[10px] border-purple-500/30 text-purple-300 bg-purple-500/10">
+                    {recoveredPass.orderSource}
+                  </Badge>
+                </div>
+
+                <div className="text-xs text-white/50">
+                  Registered: {new Date(recoveredPass.createdAt).toLocaleDateString("en-IN", {
+                    day: "numeric",
+                    month: "short",
+                    year: "numeric",
+                  })}
+                </div>
+              </div>
+
+              {/* Grid of details */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+                <div className="p-2.5 rounded-lg bg-white/[0.03] border border-white/[0.06]">
+                  <span className="text-white/40 block text-[11px]">Recipient Name</span>
+                  <span className="font-semibold text-white truncate block">{recoveredPass.fullName}</span>
+                </div>
+
+                <div className="p-2.5 rounded-lg bg-white/[0.03] border border-white/[0.06]">
+                  <span className="text-white/40 block text-[11px]">Email Address</span>
+                  <span className="font-medium text-pink-300 truncate block font-mono text-[11px]">{recoveredPass.email || "Missing"}</span>
+                </div>
+
+                <div className="p-2.5 rounded-lg bg-white/[0.03] border border-white/[0.06]">
+                  <span className="text-white/40 block text-[11px]">Contact Number</span>
+                  <span className="font-medium text-white truncate block font-mono text-[11px]">{recoveredPass.phone || "N/A"}</span>
+                </div>
+
+                <div className="p-2.5 rounded-lg bg-white/[0.03] border border-white/[0.06]">
+                  <span className="text-white/40 block text-[11px]">Order ID</span>
+                  <span className="font-bold text-cyan-300 font-mono text-[11px] block">{recoveredPass.orderId}</span>
+                </div>
+              </div>
+
+              {/* Holder Info & Actions */}
+              {recoveredPass.holders && recoveredPass.holders.length > 0 && (
+                <div className="space-y-3 pt-1">
+                  {recoveredPass.holders.map((holder: any) => (
+                    <div
+                      key={holder.id}
+                      className="p-3 rounded-lg bg-white/[0.02] border border-white/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-3">
+                        <div className="p-2 rounded-md bg-purple-500/10 text-purple-400">
+                          <QrCode className="size-4" />
+                        </div>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <span className="font-semibold text-white text-xs">{holder.fullName}</span>
+                            <Badge className="font-mono text-[10px] bg-purple-500/20 text-purple-300 border-none">
+                              {holder.ticketNumber || "NO-TICKET"}
+                            </Badge>
+                            <Badge variant="outline" className="text-[10px] border-emerald-500/30 text-emerald-400">
+                              QR READY
+                            </Badge>
+                          </div>
+                          <span className="text-[11px] text-white/50 font-mono">
+                            {holder.email} · {holder.phone}
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Action Buttons: View QR, Download QR, Resend QR */}
+                      <div className="flex items-center gap-2 self-end sm:self-auto">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleOpenRecoveredViewQr(holder)}
+                          className="border-white/10 hover:bg-white/10 text-white text-xs h-8 gap-1.5 cursor-pointer"
+                        >
+                          <Eye className="size-3.5 text-cyan-400" />
+                          View QR
+                        </Button>
+
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => handleDownloadRecoveredQr(holder, recoveredPass.orderId)}
+                          className="border-white/10 hover:bg-white/10 text-white text-xs h-8 gap-1.5 cursor-pointer"
+                        >
+                          <Download className="size-3.5 text-emerald-400" />
+                          Download QR
+                        </Button>
+
+                        <Button
+                          type="button"
+                          size="sm"
+                          onClick={() => handleOpenResendConfirm(holder)}
+                          className="bg-purple-600 hover:bg-purple-500 text-white font-semibold text-xs h-8 gap-1.5 cursor-pointer shadow-sm shadow-purple-600/30"
+                        >
+                          <Send className="size-3.5" />
+                          Resend QR
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </Card>
 
       {/* ── Search, Filters & Bulk Actions Bar ── */}
       <div className="p-4 rounded-2xl bg-[#16112c] border border-white/[0.08] shadow-lg flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
@@ -1348,7 +1674,7 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
         <DialogContent className="sm:max-w-md bg-[#0e0a1a] border border-white/10 text-white p-5">
           <DialogHeader>
             <DialogTitle className="text-base font-bold flex items-center gap-2 text-white">
-              <Sparkles className="size-4 text-purple-400" />
+              <Send className="size-4 text-purple-400" />
               Send QR to All Eligible Festival Pass Holders?
             </DialogTitle>
             <DialogDescription className="text-xs text-white/50">
@@ -1806,6 +2132,81 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
                 <>
                   <Send className="size-3.5" />
                   Confirm & Send
+                </>
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ── Resend QR Confirmation Dialog (Feature #7) ── */}
+      <Dialog open={isConfirmResendOpen} onOpenChange={setIsConfirmResendOpen}>
+        <DialogContent className="sm:max-w-md bg-[#16112c] border border-purple-500/30 text-white p-5">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold text-white flex items-center gap-2">
+              <Send className="size-4 text-purple-400" />
+              Resend the existing QR for this pass?
+            </DialogTitle>
+            <DialogDescription className="text-xs text-white/60">
+              Please review recipient details before dispatching the existing QR credential.
+            </DialogDescription>
+          </DialogHeader>
+
+          {targetResendHolder && (
+            <div className="space-y-3 py-2 text-xs text-white/80">
+              <div className="p-3.5 rounded-xl bg-white/[0.04] border border-white/10 space-y-2 font-mono">
+                <div className="flex justify-between border-b border-white/[0.06] pb-1.5 font-sans">
+                  <span className="text-white/50">Recipient:</span>
+                  <strong className="text-white font-medium">{targetResendHolder.fullName}</strong>
+                </div>
+                <div className="flex justify-between border-b border-white/[0.06] pb-1.5 font-sans">
+                  <span className="text-white/50">Order ID:</span>
+                  <span className="text-cyan-300 font-mono font-medium">{recoveredPass?.orderId}</span>
+                </div>
+                <div className="flex justify-between border-b border-white/[0.06] pb-1.5 font-sans">
+                  <span className="text-white/50">Ticket Number:</span>
+                  <span className="text-purple-300 font-mono font-medium">{targetResendHolder.ticketNumber}</span>
+                </div>
+                <div className="flex justify-between font-sans">
+                  <span className="text-white/50">Email Address:</span>
+                  <span className="text-pink-300 font-mono font-medium">{targetResendHolder.email}</span>
+                </div>
+              </div>
+
+              <div className="p-2.5 rounded-lg bg-purple-950/40 border border-purple-500/20 text-[11px] text-purple-300 flex items-start gap-2">
+                <ShieldCheck className="size-4 shrink-0 text-purple-400 mt-0.5" />
+                <span>
+                  Reuses the exact original QR credential. In development mode, simulation preview is generated without real SMTP email dispatch.
+                </span>
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="border-t border-white/10 pt-3 flex flex-col sm:flex-row gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setIsConfirmResendOpen(false)}
+              disabled={isResendingRecovery}
+              className="flex-1 border-white/10 text-white/70 hover:text-white hover:bg-white/10 text-xs h-9 cursor-pointer"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              onClick={handleExecuteRecoveredResend}
+              disabled={isResendingRecovery}
+              className="flex-1 bg-purple-600 hover:bg-purple-500 text-white font-bold text-xs h-9 gap-1.5 cursor-pointer shadow-lg shadow-purple-600/20"
+            >
+              {isResendingRecovery ? (
+                <>
+                  <Loader2 className="size-3.5 animate-spin" />
+                  Dispatching...
+                </>
+              ) : (
+                <>
+                  <Send className="size-3.5" />
+                  Resend QR
                 </>
               )}
             </Button>

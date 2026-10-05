@@ -227,6 +227,7 @@ export interface AdminOverviewStats {
     pending: number;
     cancelled: number;
     rejected: number;
+    failedCancelled?: number;
   };
   totalPassPurchases: number;
   passesByStatus: {
@@ -234,6 +235,7 @@ export interface AdminOverviewStats {
     pending: number;
     cancelled: number;
     rejected: number;
+    failedCancelled?: number;
   };
   totalRevenue: number;
   registrationsByCategory: Array<{
@@ -271,5 +273,18 @@ export interface AdminAnnouncement {
   } | null;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface AdminSponsor {
+  id: string;
+  name: string;
+  logoUrl: string;
+  tier?: string | null;
+  category?: string | null;
+  websiteUrl?: string | null;
+  displayOrder: number;
+  isActive: boolean;
+  createdAt?: string;
+  updatedAt?: string;
 }
 

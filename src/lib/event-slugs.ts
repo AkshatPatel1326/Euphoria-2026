@@ -12,7 +12,6 @@ export const VALID_CATEGORIES: EventCategory[] = [
   "literary-management",
   "science-tech",
   "sports",
-  "test",
 ];
 
 const CATEGORY_ALIASES: Record<string, EventCategory> = {
@@ -24,7 +23,6 @@ const CATEGORY_ALIASES: Record<string, EventCategory> = {
   "science-and-technology": "science-tech",
   sports: "sports",
   sport: "sports",
-  test: "test",
 };
 
 /**
@@ -144,26 +142,6 @@ export const EXTRA_FALLBACK_EVENTS: EuphoriaEvent[] = [
     facultyCoordinator: "Dr. Gautam Singh - 9643988540",
     studentCoordinator: "Mr. Nitish Kumar - 8092133245, Mr. Abhishek Singh - 7724017524",
   },
-  {
-    id: "test-event-easebuzz-sandbox",
-    name: "EUPHORIA TEST EVENT — DELETE AFTER TESTING",
-    category: "test",
-    description: "Sandbox QA test event for payment verification.",
-    poster: null,
-    registrationFee: "₹1",
-    fee: 1,
-    registrationType: "individual",
-    minTeamSize: 1,
-    maxTeamSize: 1,
-    registrationOpen: true,
-    date: "TBA",
-    day: "TBA",
-    time: "TBA",
-    venue: "TBA",
-    teamSize: "Individual",
-    prizes: "NA",
-    rules: "",
-  },
 ];
 
 /**
@@ -172,6 +150,9 @@ export const EXTRA_FALLBACK_EVENTS: EuphoriaEvent[] = [
 export const CANONICAL_ALIASES: Record<string, string> = {
   // Cultural
   "battle-of-bands": "cultural-4",
+  "battle-of-the-bands": "cultural-4",
+  "battle-of-band": "cultural-4",
+  "cultural-4": "cultural-4",
   "swara-fiesta": "cultural-3",
   "swar-fiesta": "cultural-3",
   "swara-fiesta-main": "cultural-3",

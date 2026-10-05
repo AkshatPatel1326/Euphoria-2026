@@ -9,6 +9,8 @@ import { HttpError } from "../../lib/errors";
 import { RegistrationStatus, Role } from "../../../generated/prisma/client";
 import { PassQrService } from "../passes/pass-qr.service";
 import { PassEntryService } from "../passes/pass-entry.service";
+import { SponsoredPassService } from "../passes/sponsored-pass.service";
+import { ManualPassService } from "../passes/manual-pass.service";
 import { prisma } from "../../lib/prisma";
 import bcrypt from "bcryptjs";
 
@@ -799,8 +801,252 @@ export const getPassEntriesHandler = async (
   }
 };
 
+/**
+ * POST /api/admin/sponsored-passes/validate
+ * Validates uploaded Excel file (or rows) before issuance.
+ * Checks required headers, formats, in-file duplicates, and DB duplicates.
+ * Strictly Role.ADMIN only.
+ */
+export const validateSponsoredPassExcelHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      throw new HttpError("Authentication required.", 401);
+    }
 
+    const { fileBase64, rows } = req.body;
+    let buffer: Buffer | undefined;
 
+    if (fileBase64 && typeof fileBase64 === "string") {
+      const base64Data = fileBase64.includes(",") ? fileBase64.split(",")[1] : fileBase64;
+      buffer = Buffer.from(base64Data, "base64");
+    }
 
+    const result = await SponsoredPassService.validateExcel({ buffer, rows });
 
+    res.status(200).json({
+      status: "success",
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/admin/sponsored-passes/issue
+ * Atomically issues confirmed sponsored passes for validated rows.
+ * Prevents race-condition duplicate issuance and generates unique BTR Order IDs.
+ * Strictly Role.ADMIN only.
+ */
+export const issueSponsoredPassesHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      throw new HttpError("Authentication required.", 401);
+    }
+
+    const { rows } = req.body;
+    if (!rows || !Array.isArray(rows) || rows.length === 0) {
+      throw new HttpError("No recipient rows provided for pass issuance.", 400);
+    }
+
+    const result = await SponsoredPassService.issueSponsoredPasses({
+      rows,
+      adminUser: { id: req.user.id, email: req.user.email },
+    });
+
+    res.status(200).json({
+      status: "success",
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/admin/sponsored-passes
+ * Retrieves paginated list of all issued sponsored/barter passes.
+ * Strictly Role.ADMIN only.
+ */
+export const getSponsoredPassesHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      throw new HttpError("Authentication required.", 401);
+    }
+
+    const page = req.query.page ? parseInt(req.query.page as string, 10) : 1;
+    const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 20;
+    const search = typeof req.query.search === "string" ? req.query.search : undefined;
+
+    const result = await SponsoredPassService.getSponsoredPasses({
+      page,
+      limit,
+      search,
+    });
+
+    res.status(200).json({
+      status: "success",
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/admin/manual-passes/validate
+ * Validates recipient name, email, and contact number before confirmation.
+ * Strictly Role.ADMIN only.
+ */
+export const validateManualPassHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      throw new HttpError("Authentication required.", 401);
+    }
+
+    const { name, email, contactNumber } = req.body || {};
+    const validation = ManualPassService.validateInput({
+      name,
+      email,
+      contactNumber,
+    });
+
+    if (!validation.isValid) {
+      res.status(400).json({
+        status: "fail",
+        message: validation.errors.join(" "),
+        errors: validation.errors,
+      });
+      return;
+    }
+
+    res.status(200).json({
+      status: "success",
+      data: validation,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/admin/manual-passes/issue
+ * Atomically issues ONE confirmed Manual Individual Festival Pass.
+ * Enforces server-side duplicate check and generates unique EUPH-2026-PAS-XXXXXX Order ID.
+ * Strictly Role.ADMIN only.
+ */
+export const issueManualPassHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      throw new HttpError("Authentication required.", 401);
+    }
+
+    const { name, email, contactNumber } = req.body || {};
+
+    const result = await ManualPassService.issueManualPass({
+      name,
+      email,
+      contactNumber,
+      adminUser: { id: req.user.id, email: req.user.email },
+    });
+
+    if (result.isDuplicate) {
+      res.status(409).json({
+        status: "fail",
+        message: result.message,
+        data: result,
+      });
+      return;
+    }
+
+    res.status(201).json({
+      status: "success",
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/admin/manual-passes
+ * Retrieves paginated list of all issued manual individual festival passes.
+ * Strictly Role.ADMIN only.
+ */
+export const getManualPassesHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      throw new HttpError("Authentication required.", 401);
+    }
+
+    const page = req.query.page ? parseInt(req.query.page as string, 10) : 1;
+    const limit = req.query.limit ? parseInt(req.query.limit as string, 10) : 20;
+    const search = typeof req.query.search === "string" ? req.query.search : undefined;
+
+    const result = await ManualPassService.getManualPasses({
+      page,
+      limit,
+      search,
+    });
+
+    res.status(200).json({
+      status: "success",
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/admin/pass-qr/recover
+ * Recovers/Finds an existing confirmed pass by Order ID.
+ * Feature #7: Reuses the SAME existing pass and QR credentials.
+ * Strictly Role.ADMIN only.
+ */
+export const recoverPassByOrderIdHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      throw new HttpError("Authentication required.", 401);
+    }
+
+    const orderId = String(req.query.orderId || req.params.orderId || "").trim();
+    const result = await AdminService.recoverPassByOrderId(orderId, req.user);
+
+    res.status(200).json({
+      status: "success",
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
 

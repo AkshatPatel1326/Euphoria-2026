@@ -2,7 +2,6 @@ import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import path from "path";
 import { defineConfig } from "vite";
-
 import fs from "fs";
 
 // Plugin to serve assets from public/assets with full URL-decoding, legacy aliases, and case-insensitive fallback
@@ -114,7 +113,11 @@ function assetServingPlugin() {
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react(), tailwindcss(), assetServingPlugin()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    assetServingPlugin(),
+  ],
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),
@@ -177,6 +180,10 @@ export default defineConfig({
     // Minify options - using esbuild (faster than terser)
     minify: 'esbuild',
   },
+  esbuild: {
+    drop: ['debugger'],
+    pure: ['console.log', 'console.debug'],
+  },
   // Optimize dependencies
   optimizeDeps: {
     // Only scan the app entry HTML; avoids crawling unrelated *.html files
@@ -191,11 +198,15 @@ export default defineConfig({
       'framer-motion',
     ],
   },
-  // Performance hints
+  // Performance hints & local development server headers
   server: {
     // Bind to all interfaces so WebContainer's server-ready event fires.
     host: true,
     port: 5173,
+    headers: {
+      'Content-Security-Policy-Report-Only':
+        "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com https://www.google-analytics.com https://ssl.google-analytics.com https://tagmanager.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://euphoria.sageuniversity.in https://*.googletagmanager.com https://*.google-analytics.com https://*.google.com https://*.google.co.in https://*.gstatic.com https://i.ytimg.com; font-src 'self' data:; connect-src 'self' https://euphoria.sageuniversity.in https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://stats.g.doubleclick.net https://*.easebuzz.in ws: wss:; frame-src 'self' https://www.googletagmanager.com https://www.youtube-nocookie.com https://www.youtube.com https://pay.easebuzz.in https://testpay.easebuzz.in https://*.easebuzz.in; object-src 'none'; base-uri 'self'; form-action 'self' https://*.easebuzz.in; upgrade-insecure-requests;",
+    },
     // Keep HMR on, but disable full-screen error overlay
     hmr: {
       overlay: false,
@@ -205,6 +216,12 @@ export default defineConfig({
         target: 'http://localhost:5000',
         changeOrigin: true,
       },
+    },
+  },
+  preview: {
+    headers: {
+      'Content-Security-Policy-Report-Only':
+        "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval' https://www.googletagmanager.com https://www.google-analytics.com https://ssl.google-analytics.com https://tagmanager.google.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://euphoria.sageuniversity.in https://*.googletagmanager.com https://*.google-analytics.com https://*.google.com https://*.google.co.in https://*.gstatic.com https://i.ytimg.com; font-src 'self' data:; connect-src 'self' https://euphoria.sageuniversity.in https://*.google-analytics.com https://*.analytics.google.com https://*.googletagmanager.com https://stats.g.doubleclick.net https://*.easebuzz.in ws: wss:; frame-src 'self' https://www.googletagmanager.com https://www.youtube-nocookie.com https://www.youtube.com https://pay.easebuzz.in https://testpay.easebuzz.in https://*.easebuzz.in; object-src 'none'; base-uri 'self'; form-action 'self' https://*.easebuzz.in; upgrade-insecure-requests;",
     },
   },
 });

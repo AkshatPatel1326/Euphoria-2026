@@ -1,37 +1,22 @@
 // ─────────────────────────────────────────────────────────────
-// Auth Token & User Store — localStorage + in-memory cache
+// Auth Token & User Store — isolated per portal (Admin vs Entry vs General)
 // ─────────────────────────────────────────────────────────────
 
-const TOKEN_KEY = "euphoria_auth_token";
+export type PortalType = "admin" | "scanner" | "general";
 
-/** Reads JWT token from localStorage */
-export function getToken(): string | null {
-  try {
-    return localStorage.getItem(TOKEN_KEY);
-  } catch {
-    return null;
-  }
-}
+const TOKEN_KEYS: Record<PortalType, string> = {
+  admin: "euphoria_admin_token",
+  scanner: "euphoria_scanner_token",
+  general: "euphoria_auth_token",
+};
 
-/** Writes JWT token to localStorage */
-export function setToken(token: string): void {
-  try {
-    localStorage.setItem(TOKEN_KEY, token);
-  } catch {
-    // SSR or private browsing — ignore
-  }
-}
+const USER_KEYS: Record<PortalType, string> = {
+  admin: "euphoria_admin_user",
+  scanner: "euphoria_scanner_user",
+  general: "euphoria_auth_user",
+};
 
-/** Removes JWT token from localStorage */
-export function clearToken(): void {
-  try {
-    localStorage.removeItem(TOKEN_KEY);
-  } catch {
-    // ignore
-  }
-}
-
-// In-memory user cache (avoids prop drilling; survives within a SPA session)
+// In-memory user cache per portal (avoids prop drilling; survives within a SPA session)
 export interface AuthUser {
   id: string;
   email: string;
@@ -47,20 +32,95 @@ export interface AuthUser {
   year: string | null;
   city: string | null;
   isEmailVerified: boolean;
+  scannerId?: string;
   createdAt: string;
   updatedAt: string;
 }
 
-let cachedUser: AuthUser | null = null;
+const cachedUsers: Partial<Record<PortalType, AuthUser | null>> = {};
 
-export function getUser(): AuthUser | null {
-  return cachedUser;
+/** Reads JWT token from localStorage for a specific portal */
+export function getToken(portal: PortalType = "general"): string | null {
+  try {
+    const token = localStorage.getItem(TOKEN_KEYS[portal]);
+    if (token) return token;
+
+    // Fallback/migration check: if admin token not yet written, check legacy token if role is admin
+    if (portal === "admin") {
+      const legacyToken = localStorage.getItem("euphoria_auth_token");
+      const legacyUser = localStorage.getItem("euphoria_auth_user");
+      if (legacyToken && legacyUser) {
+        try {
+          const parsed = JSON.parse(legacyUser);
+          if (parsed.role === "ADMIN" || parsed.role === "ORGANIZER") {
+            localStorage.setItem(TOKEN_KEYS.admin, legacyToken);
+            localStorage.setItem(USER_KEYS.admin, legacyUser);
+            return legacyToken;
+          }
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    return null;
+  } catch {
+    return null;
+  }
 }
 
-export function setUser(user: AuthUser): void {
-  cachedUser = user;
+/** Writes JWT token to localStorage for a specific portal */
+export function setToken(token: string, portal: PortalType = "general"): void {
+  try {
+    localStorage.setItem(TOKEN_KEYS[portal], token);
+  } catch {
+    // SSR or private browsing — ignore
+  }
 }
 
-export function clearUser(): void {
-  cachedUser = null;
+/** Removes JWT token from localStorage for a specific portal */
+export function clearToken(portal: PortalType = "general"): void {
+  try {
+    localStorage.removeItem(TOKEN_KEYS[portal]);
+  } catch {
+    // ignore
+  }
+}
+
+/** Reads cached user for a specific portal */
+export function getUser(portal: PortalType = "general"): AuthUser | null {
+  if (cachedUsers[portal] !== undefined) {
+    return cachedUsers[portal] || null;
+  }
+  try {
+    const raw = localStorage.getItem(USER_KEYS[portal]);
+    if (raw) {
+      const parsed = JSON.parse(raw) as AuthUser;
+      cachedUsers[portal] = parsed;
+      return parsed;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+/** Caches user for a specific portal in memory and localStorage */
+export function setUser(user: AuthUser, portal: PortalType = "general"): void {
+  cachedUsers[portal] = user;
+  try {
+    localStorage.setItem(USER_KEYS[portal], JSON.stringify(user));
+  } catch {
+    // ignore
+  }
+}
+
+/** Clears cached user for a specific portal */
+export function clearUser(portal: PortalType = "general"): void {
+  cachedUsers[portal] = null;
+  try {
+    localStorage.removeItem(USER_KEYS[portal]);
+  } catch {
+    // ignore
+  }
 }

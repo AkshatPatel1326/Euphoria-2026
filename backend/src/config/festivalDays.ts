@@ -7,49 +7,225 @@ export interface FestivalDayConfig {
 }
 
 /**
- * Euphoria Festival Pass Days Configuration
- * Official Festival Dates:
- * - 28 October 2026 (Day 1) -> ACTIVE
- * - 29 October 2026 (Day 2) -> ACTIVE
- * - 30 October 2026 (Day 3) -> ACTIVE
- *
- * System uses the permanent QR code token across all dates.
- * Backend determines the active date and evaluates entry eligibility per festival date.
+ * Standard festival day identifiers preserving internal DAY_1, DAY_2, DAY_3 compatibility.
  */
-export const FESTIVAL_DAYS_CONFIG: Record<number, FestivalDayConfig> = {
-  1: {
-    day: 1,
-    name: "28 OCT 2026",
-    dateString: "2026-10-28",
-    isActive: true,
-    description: "28 Oct 2026 — Inauguration & Competitions (Active)",
-  },
-  2: {
-    day: 2,
-    name: "29 OCT 2026",
-    dateString: "2026-10-29",
-    isActive: true,
-    description: "29 Oct 2026 — Competitions & Pro Night (Active)",
-  },
-  3: {
-    day: 3,
-    name: "30 OCT 2026",
-    dateString: "2026-10-30",
-    isActive: true,
-    description: "30 Oct 2026 — Grand Finale & Celebrity Night (Active)",
-  },
+export enum FestivalDayEnum {
+  DAY_1 = 1,
+  DAY_2 = 2,
+  DAY_3 = 3,
+}
+
+export const FESTIVAL_DAY_IDENTIFIERS = {
+  DAY_1: 1,
+  DAY_2: 2,
+  DAY_3: 3,
+} as const;
+
+/**
+ * Default fallback dates for Euphoria 2026.
+ * Authoritative timezone: Asia/Kolkata.
+ */
+export const DEFAULT_FESTIVAL_DATES: Record<number, string> = {
+  1: "2026-10-28",
+  2: "2026-10-29",
+  3: "2026-10-30",
 };
 
+// Runtime overrides for testing and dynamic configuration
+let runtimeDay1ActiveOverride: boolean | null = null;
+let runtimeFestivalDatesOverride: Record<number, string> | null = null;
+
+/**
+ * Retrieves the configured calendar date string (YYYY-MM-DD) for a given festival day.
+ * Precedence:
+ * 1. Runtime override (for automated testing without env mutation)
+ * 2. Environment variables:
+ *    DAY_1 -> FESTIVAL_DAY_1_DATE
+ *    DAY_2 -> FESTIVAL_DAY_2_DATE
+ *    DAY_3 -> FESTIVAL_DAY_3_DATE
+ * 3. Default date:
+ *    DAY_1 -> "2026-10-28"
+ *    DAY_2 -> "2026-10-29"
+ *    DAY_3 -> "2026-10-30"
+ */
+export function getFestivalDateString(day: number): string {
+  if (runtimeFestivalDatesOverride && runtimeFestivalDatesOverride[day]) {
+    return runtimeFestivalDatesOverride[day];
+  }
+  if (day === 1) {
+    return (
+      process.env.FESTIVAL_DAY_1_DATE?.trim() ||
+      DEFAULT_FESTIVAL_DATES[1]
+    );
+  }
+  if (day === 2) {
+    return (
+      process.env.FESTIVAL_DAY_2_DATE?.trim() ||
+      DEFAULT_FESTIVAL_DATES[2]
+    );
+  }
+  if (day === 3) {
+    return (
+      process.env.FESTIVAL_DAY_3_DATE?.trim() ||
+      DEFAULT_FESTIVAL_DATES[3]
+    );
+  }
+  return DEFAULT_FESTIVAL_DATES[day] || "";
+}
+
+/**
+ * Programmatically overrides configured festival dates (used in tests or dynamic runtime reload).
+ * Pass null to clear overrides.
+ */
+export function setFestivalDatesOverride(
+  dates: {
+    1?: string;
+    2?: string;
+    3?: string;
+    day1?: string;
+    day2?: string;
+    day3?: string;
+  } | null
+): void {
+  if (!dates) {
+    runtimeFestivalDatesOverride = null;
+    return;
+  }
+  runtimeFestivalDatesOverride = {
+    1: dates[1] || dates.day1 || getFestivalDateString(1),
+    2: dates[2] || dates.day2 || getFestivalDateString(2),
+    3: dates[3] || dates.day3 || getFestivalDateString(3),
+  };
+}
+
+/**
+ * Converts a YYYY-MM-DD date string into an authoritative display name (e.g. "28 OCT 2026", "27 OCT 2026").
+ * Safe against UTC date shifts; uses explicit integer calendar components.
+ */
+export function formatFestivalDayName(dateString: string): string {
+  const parts = dateString.split("-");
+  if (parts.length === 3) {
+    const y = parts[0];
+    const mNum = parseInt(parts[1], 10);
+    const dNum = parseInt(parts[2], 10);
+    const months = [
+      "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+      "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
+    ];
+    if (mNum >= 1 && mNum <= 12 && !isNaN(dNum)) {
+      return `${dNum} ${months[mNum - 1]} ${y}`;
+    }
+  }
+  return dateString;
+}
+
+/**
+ * Checks whether Day 1 entry is actively enabled.
+ * Day 1 is inactive by default unless explicitly enabled via:
+ * 1. Runtime override: setDay1Active(true) / setOct28Active(true)
+ * 2. Environment variable: ENABLE_DAY_1_PASS_ENTRY="true", ENABLE_OCT_28_PASS_ENTRY="true", or EUPHORIA_OCT_28_ACTIVE="true"
+ */
+export function isDay1PassEntryActive(): boolean {
+  if (runtimeDay1ActiveOverride !== null) {
+    return runtimeDay1ActiveOverride;
+  }
+  return (
+    process.env.ENABLE_DAY_1_PASS_ENTRY === "true" ||
+    process.env.ENABLE_OCT_28_PASS_ENTRY === "true" ||
+    process.env.EUPHORIA_OCT_28_ACTIVE === "true"
+  );
+}
+
+// Backwards-compatible alias for existing callers
+export const isOct28PassEntryActive = isDay1PassEntryActive;
+
+/**
+ * Programmatically activates or deactivates Day 1 for Festival Pass entry.
+ * Pass null to revert to environment variable evaluation.
+ */
+export function setDay1Active(active: boolean | null): void {
+  runtimeDay1ActiveOverride = active;
+}
+
+// Backwards-compatible alias for existing callers
+export const setOct28Active = setDay1Active;
+
+/**
+ * Returns the centralized, authoritative configuration for all Euphoria 2026 festival days.
+ * Dynamically resolves dates and names from configuration.
+ * Authoritative timezone: Asia/Kolkata.
+ */
+export function getFestivalDaysConfig(): Record<number, FestivalDayConfig> {
+  const isDay1Active = isDay1PassEntryActive();
+  const d1Date = getFestivalDateString(1);
+  const d2Date = getFestivalDateString(2);
+  const d3Date = getFestivalDateString(3);
+
+  const d1Name = formatFestivalDayName(d1Date);
+  const d2Name = formatFestivalDayName(d2Date);
+  const d3Name = formatFestivalDayName(d3Date);
+
+  return {
+    1: {
+      day: 1,
+      name: d1Name,
+      dateString: d1Date,
+      isActive: isDay1Active,
+      description: isDay1Active
+        ? `${d1Name} — Inauguration & Competitions (Active)`
+        : `${d1Name} — Inauguration & Day 1 (Supported, Currently Inactive / Decision Pending)`,
+    },
+    2: {
+      day: 2,
+      name: d2Name,
+      dateString: d2Date,
+      isActive: true,
+      description: `${d2Name} — Competitions & Pro Night (Active)`,
+    },
+    3: {
+      day: 3,
+      name: d3Name,
+      dateString: d3Date,
+      isActive: true,
+      description: `${d3Name} — Grand Finale & Celebrity Night (Active)`,
+    },
+  };
+}
+
+/**
+ * Proxy object preserving backwards-compatible access (FESTIVAL_DAYS_CONFIG[1], Object.values, etc.)
+ * Dynamically resolves current day active status so changes to 28 Oct take effect immediately.
+ */
+export const FESTIVAL_DAYS_CONFIG: Record<number, FestivalDayConfig> = new Proxy(
+  {} as Record<number, FestivalDayConfig>,
+  {
+    get(_target, prop) {
+      const cfg = getFestivalDaysConfig();
+      return (cfg as any)[prop];
+    },
+    ownKeys() {
+      return ["1", "2", "3"];
+    },
+    getOwnPropertyDescriptor(_target, prop) {
+      return {
+        enumerable: true,
+        configurable: true,
+        value: (getFestivalDaysConfig() as any)[prop],
+      };
+    },
+  }
+);
+
 export function getActiveFestivalDays(): FestivalDayConfig[] {
-  return Object.values(FESTIVAL_DAYS_CONFIG).filter((d) => d.isActive);
+  return Object.values(getFestivalDaysConfig()).filter((d) => d.isActive);
 }
 
 export function getAllFestivalDays(): FestivalDayConfig[] {
-  return Object.values(FESTIVAL_DAYS_CONFIG);
+  return Object.values(getFestivalDaysConfig());
 }
 
 export function getFestivalDayConfig(day: number): FestivalDayConfig | undefined {
-  return FESTIVAL_DAYS_CONFIG[day];
+  return getFestivalDaysConfig()[day];
 }
 
 /**
@@ -104,6 +280,7 @@ export function resolveFestivalDay(
   }
 
   const isProduction = process.env.NODE_ENV === "production";
+  const daysConfig = getFestivalDaysConfig();
 
   // DEVELOPMENT / TEST ONLY: support overrides for safe testing
   if (!isProduction) {
@@ -111,7 +288,7 @@ export function resolveFestivalDay(
     if (simulatedDate) {
       const simDateObj = typeof simulatedDate === "string" ? new Date(simulatedDate) : simulatedDate;
       const simStr = getKolkataDateString(simDateObj);
-      for (const [dayNumStr, cfg] of Object.entries(FESTIVAL_DAYS_CONFIG)) {
+      for (const [dayNumStr, cfg] of Object.entries(daysConfig)) {
         if (cfg.dateString === simStr) {
           return { day: Number(dayNumStr), config: cfg, isOverride: true };
         }
@@ -123,7 +300,7 @@ export function resolveFestivalDay(
     // 2. Explicit day override (1, 2, 3) from development station or test script
     if (dayOverride !== undefined && dayOverride !== null && !isNaN(Number(dayOverride))) {
       const overrideNum = Number(dayOverride);
-      const config = FESTIVAL_DAYS_CONFIG[overrideNum];
+      const config = daysConfig[overrideNum];
       if (config) {
         return { day: overrideNum, config, isOverride: true };
       }
@@ -133,7 +310,7 @@ export function resolveFestivalDay(
     // 3. Environment variable override (e.g. FESTIVAL_DATE_OVERRIDE="2026-10-28")
     if (process.env.FESTIVAL_DATE_OVERRIDE) {
       const envDateStr = process.env.FESTIVAL_DATE_OVERRIDE.trim();
-      for (const [dayNumStr, cfg] of Object.entries(FESTIVAL_DAYS_CONFIG)) {
+      for (const [dayNumStr, cfg] of Object.entries(daysConfig)) {
         if (cfg.dateString === envDateStr) {
           return { day: Number(dayNumStr), config: cfg, isOverride: true };
         }
@@ -144,7 +321,7 @@ export function resolveFestivalDay(
   // Authoritative server-side check using Asia/Kolkata timezone
   const kolkataDateStr = getKolkataDateString(date);
 
-  for (const [dayNumStr, cfg] of Object.entries(FESTIVAL_DAYS_CONFIG)) {
+  for (const [dayNumStr, cfg] of Object.entries(daysConfig)) {
     if (cfg.dateString === kolkataDateStr) {
       return { day: Number(dayNumStr), config: cfg, isOverride: false };
     }

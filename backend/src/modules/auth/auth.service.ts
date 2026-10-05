@@ -15,6 +15,7 @@ import type {
 
 import { HttpError } from "../../lib/errors";
 import { getJwtSecret } from "../../lib/jwtConfig";
+import { ScannerSessionService } from "../scanner/scanner-session.service";
 export { HttpError };
 
 const JWT_SECRET: string = getJwtSecret();
@@ -234,11 +235,35 @@ export class AuthService {
     const { email, password } = input;
     if (!email || !email.trim()) throw new HttpError("Email is required", 400);
     if (!password || !password.trim()) throw new HttpError("Password is required", 400);
-
     const normalizedEmail = email.trim().toLowerCase();
-    const user = await prisma.user.findUnique({
-      where: { email: normalizedEmail },
+
+    // Resolve scanner identifier (e.g. "SCANNER-01", "scanner-01", or email)
+    const { scannerId, canonicalEmail } =
+      ScannerSessionService.normalizeScannerIdentifier(email);
+
+    let user = await prisma.user.findFirst({
+      where: {
+        OR: [
+          { email: canonicalEmail },
+          { email: normalizedEmail },
+          { name: { equals: scannerId, mode: "insensitive" } },
+        ],
+      },
     });
+
+    // Auto-sync initial 10 scanner accounts if standard scanner ID requested but not found
+    if (!user && scannerId.startsWith("SCANNER-")) {
+      await ScannerSessionService.syncInitialScannerAccounts();
+      user = await prisma.user.findFirst({
+        where: {
+          OR: [
+            { email: canonicalEmail },
+            { email: normalizedEmail },
+            { name: { equals: scannerId, mode: "insensitive" } },
+          ],
+        },
+      });
+    }
 
     if (!user || !user.passwordHash) {
       throw new HttpError("Invalid email or password", 401);
@@ -257,14 +282,28 @@ export class AuthService {
       throw new HttpError("Invalid credentials. Dedicated Scanner/Volunteer credentials required.", 403);
     }
 
+    const effectiveScannerId = user.name.startsWith("SCANNER-") ? user.name : scannerId;
+
+    // Feature #3: Atomically acquire exclusive active scanner session.
+    // If another device already holds an active lease for this scanner ID, throws 409 Conflict.
+    const { sessionToken } = await ScannerSessionService.acquireScannerSession(
+      user.id,
+      effectiveScannerId
+    );
+
     const token = this.generateToken({
       id: user.id,
       email: user.email,
       role: user.role,
+      scannerId: effectiveScannerId,
+      sessionToken,
     });
 
+    const safeUser = this.toSafeUser(user);
+    safeUser.scannerId = effectiveScannerId;
+
     return {
-      user: this.toSafeUser(user),
+      user: safeUser,
       token,
     };
   }

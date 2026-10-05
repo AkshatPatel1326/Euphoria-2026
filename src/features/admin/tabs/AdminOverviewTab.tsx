@@ -2,6 +2,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { AdminOverviewStats, AdminRegistration, AdminPassPurchase } from "@/types/admin";
+import { AdminStatusBadge } from "@/lib/admin-status";
 import { PieChart, Pie, Cell, Tooltip } from "recharts";
 import {
   Users,
@@ -373,18 +374,7 @@ export function AdminOverviewTab({
                       </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">
-                      <Badge
-                        variant="outline"
-                        className={
-                          reg.status === "CONFIRMED"
-                            ? "border-emerald-500/30 text-emerald-300 bg-emerald-500/15 font-semibold text-[10px] tracking-wide px-2 py-0.5 rounded-md"
-                            : reg.status === "PENDING"
-                            ? "border-amber-500/30 text-amber-300 bg-amber-500/15 font-semibold text-[10px] tracking-wide px-2 py-0.5 rounded-md"
-                            : "border-rose-500/30 text-rose-300 bg-rose-500/15 font-semibold text-[10px] tracking-wide px-2 py-0.5 rounded-md"
-                        }
-                      >
-                        {reg.status}
-                      </Badge>
+                      <AdminStatusBadge record={reg} />
                       <Button
                         size="icon"
                         variant="ghost"
@@ -445,18 +435,7 @@ export function AdminOverviewTab({
                         </p>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
-                        <Badge
-                          variant="outline"
-                          className={
-                            purchase.status === "CONFIRMED"
-                              ? "border-emerald-500/30 text-emerald-300 bg-emerald-500/15 font-semibold text-[10px] tracking-wide px-2 py-0.5 rounded-md"
-                              : purchase.status === "PENDING"
-                              ? "border-amber-500/30 text-amber-300 bg-amber-500/15 font-semibold text-[10px] tracking-wide px-2 py-0.5 rounded-md"
-                              : "border-rose-500/30 text-rose-300 bg-rose-500/15 font-semibold text-[10px] tracking-wide px-2 py-0.5 rounded-md"
-                          }
-                        >
-                          {purchase.status}
-                        </Badge>
+                        <AdminStatusBadge record={purchase} />
                         <Button
                           size="icon"
                           variant="ghost"

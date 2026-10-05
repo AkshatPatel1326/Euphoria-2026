@@ -1,44 +1,59 @@
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { motion, useInView } from "framer-motion";
 import useEmblaCarousel from "embla-carousel-react";
 import { BlurFade } from "@/components/magicui/blur-fade";
 import { Mail } from "lucide-react";
+import { apiGet } from "@/lib/api";
 
-/* ── Current Sponsors Data (Active 2026 Partners) ─────────────
- * Real verified partner logos from public/assets folder:
- * 1. Programmers Point
- * 2. Samatrix.io
- * 3. SitaBienceIP
- * 4. Universal Informatics
- * ──────────────────────────────────────────────────────────── */
+/* ── Current Sponsors Interface ─────────────────────────────── */
 export interface CurrentSponsor {
   id: string;
   name: string;
   logo: string;
+  logoUrl?: string;
+  tier?: string | null;
+  category?: string | null;
+  displayOrder?: number;
+  isActive?: boolean;
 }
 
-export const currentSponsors: CurrentSponsor[] = [
+export const INITIAL_CURRENT_SPONSORS: CurrentSponsor[] = [
   {
-    id: "programmers-point",
+    id: "sponsor-2026-programmers-point",
     name: "Programmers Point",
     logo: "/assets/Current Sponsor Programers Point.png",
+    logoUrl: "/assets/Current Sponsor Programers Point.png",
+    displayOrder: 1,
+    isActive: true,
   },
   {
-    id: "samatrix",
+    id: "sponsor-2026-samatrix",
     name: "Samatrix.io",
     logo: "/assets/Current Sponsor Samatrix.png",
+    logoUrl: "/assets/Current Sponsor Samatrix.png",
+    displayOrder: 2,
+    isActive: true,
   },
   {
-    id: "sitabienceip",
+    id: "sponsor-2026-sitabienceip",
     name: "SitaBienceIP",
     logo: "/assets/Current Sponsor Sitabienceip.png",
+    logoUrl: "/assets/Current Sponsor Sitabienceip.png",
+    displayOrder: 3,
+    isActive: true,
   },
   {
-    id: "universal-informatics",
+    id: "sponsor-2026-universal-informatics",
     name: "Universal Informatics",
     logo: "/assets/Current Sponsor Universal Informatics.png",
+    logoUrl: "/assets/Current Sponsor Universal Informatics.png",
+    displayOrder: 4,
+    isActive: true,
   },
 ];
+
+// Backwards-compatible export for existing test fixtures
+export const currentSponsors = INITIAL_CURRENT_SPONSORS;
 
 /* ── Past sponsor logos (Strictly preserved from existing site) ─ */
 export const pastSponsors = [
@@ -126,14 +141,81 @@ export function Sponsors() {
   const sectionRef = useRef<HTMLElement>(null);
   const inView = useInView(sectionRef, { once: true, margin: "-20px" });
 
+  // Dynamic sponsor state loaded from public API
+  const [sponsorsList, setSponsorsList] = useState<CurrentSponsor[]>(INITIAL_CURRENT_SPONSORS);
+  const [isLoading, setIsLoading] = useState(true);
+
+  // Fetch dynamic sponsors on mount
+  useEffect(() => {
+    let isMounted = true;
+    async function fetchSponsors() {
+      try {
+        const res = await apiGet<{
+          status: string;
+          count: number;
+          data: { sponsors: Array<any> };
+        }>("/sponsors");
+
+        if (isMounted && res.status === "success" && Array.isArray(res.data?.sponsors)) {
+          if (res.data.sponsors.length > 0) {
+            const mapped: CurrentSponsor[] = res.data.sponsors.map((s) => ({
+              id: s.id,
+              name: s.name,
+              logo: s.logoUrl || s.logo,
+              logoUrl: s.logoUrl || s.logo,
+              tier: s.tier,
+              category: s.category,
+              displayOrder: s.displayOrder ?? s.order ?? 0,
+              isActive: s.isActive ?? true,
+            }));
+            setSponsorsList(mapped);
+          }
+        }
+      } catch {
+        // Graceful fallback to static 2026 sponsors if API offline
+      } finally {
+        if (isMounted) setIsLoading(false);
+      }
+    }
+    fetchSponsors();
+    return () => {
+      isMounted = false;
+    };
+  }, []);
+
+  const activeSponsors = useMemo(() => {
+    return sponsorsList.filter((s) => s.isActive !== false);
+  }, [sponsorsList]);
+
+  // Seamless infinite loop: Calculate required slide repetition so Embla has enough items (>= 6)
+  // to loop continuously without blank spaces on any viewport width (desktop displays 3 at once)
+  const renderedSlides = useMemo(() => {
+    if (activeSponsors.length === 0) return [];
+    const minSlidesRequired = 6;
+    const repeatCount = Math.max(1, Math.ceil(minSlidesRequired / activeSponsors.length));
+    const result: Array<CurrentSponsor & { uniqueKey: string; originalIndex: number }> = [];
+
+    for (let rep = 0; rep < repeatCount; rep++) {
+      for (let i = 0; i < activeSponsors.length; i++) {
+        const item = activeSponsors[i];
+        result.push({
+          ...item,
+          uniqueKey: `${item.id}-loop-${rep}-${i}`,
+          originalIndex: i,
+        });
+      }
+    }
+    return result;
+  }, [activeSponsors]);
+
   /* Embla Carousel with Infinite Looping */
+  const shouldLoop = activeSponsors.length > 1;
   const [emblaRef, emblaApi] = useEmblaCarousel({
     align: "start",
-    loop: true,
+    loop: shouldLoop,
   });
 
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const [scrollSnaps, setScrollSnaps] = useState<number[]>([]);
   const [isPaused, setIsPaused] = useState(false);
 
   const scrollPrev = useCallback(() => {
@@ -158,28 +240,25 @@ export function Sponsors() {
 
   useEffect(() => {
     if (!emblaApi) return;
-    setScrollSnaps(emblaApi.scrollSnapList());
     onSelect();
     emblaApi.on("select", onSelect);
-    emblaApi.on("reInit", () => {
-      setScrollSnaps(emblaApi.scrollSnapList());
-      onSelect();
-    });
+    emblaApi.on("reInit", onSelect);
     return () => {
       emblaApi.off("select", onSelect);
+      emblaApi.off("reInit", onSelect);
     };
   }, [emblaApi, onSelect]);
 
   /* ── Automatic Advance: Slides every ~3000ms, paused on hover/focus ── */
   useEffect(() => {
-    if (!emblaApi || isPaused) return;
+    if (!emblaApi || isPaused || activeSponsors.length <= 1) return;
 
     const timer = setInterval(() => {
       emblaApi.scrollNext();
     }, 3000);
 
     return () => clearInterval(timer);
-  }, [emblaApi, isPaused]);
+  }, [emblaApi, isPaused, activeSponsors.length]);
 
   return (
     <section
@@ -237,85 +316,100 @@ export function Sponsors() {
             </p>
           </div>
 
-          {/* Autoplay Horizontal Carousel Container */}
-          <div
-            className="relative"
-            onMouseEnter={() => setIsPaused(true)}
-            onMouseLeave={() => setIsPaused(false)}
-            onFocusCapture={() => setIsPaused(true)}
-            onBlurCapture={() => setIsPaused(false)}
-            tabIndex={0}
-            role="region"
-            aria-label="Current Sponsors Auto-Carousel"
-            onKeyDown={(e) => {
-              if (e.key === "ArrowLeft") {
-                e.preventDefault();
-                scrollPrev();
-              } else if (e.key === "ArrowRight") {
-                e.preventDefault();
-                scrollNext();
-              }
-            }}
-          >
+          {/* Autoplay Horizontal Carousel Container or Graceful Empty State */}
+          {activeSponsors.length === 0 ? (
+            <div className="max-w-md mx-auto text-center p-8 rounded-2xl border border-white/[0.08] bg-white/[0.02] backdrop-blur-md">
+              <p className="text-sm font-medium text-white/70 mb-2">
+                2026 Sponsor Announcements Coming Soon
+              </p>
+              <p className="text-xs text-white/40">
+                Interested in partnering with SAGE Euphoria 2026? Contact our team below.
+              </p>
+            </div>
+          ) : (
             <div
-              ref={emblaRef}
-              className="overflow-hidden cursor-grab active:cursor-grabbing py-2 -mx-1 px-1"
+              className="relative"
+              onMouseEnter={() => setIsPaused(true)}
+              onMouseLeave={() => setIsPaused(false)}
+              onFocusCapture={() => setIsPaused(true)}
+              onBlurCapture={() => setIsPaused(false)}
+              tabIndex={0}
+              role="region"
+              aria-label="Current Sponsors Auto-Carousel"
+              onKeyDown={(e) => {
+                if (e.key === "ArrowLeft") {
+                  e.preventDefault();
+                  scrollPrev();
+                } else if (e.key === "ArrowRight") {
+                  e.preventDefault();
+                  scrollNext();
+                }
+              }}
             >
-              <div className="flex -ml-4 sm:-ml-6 touch-pan-y">
-                {currentSponsors.map((sponsor) => (
-                  <div
-                    key={sponsor.id}
-                    className="min-w-0 shrink-0 grow-0 basis-[90%] sm:basis-1/2 lg:basis-1/3 pl-4 sm:pl-6"
-                  >
-                    <motion.div
-                      whileHover={{ y: -4 }}
-                      transition={{ duration: 0.3, ease: "easeOut" }}
-                      className="group relative h-full flex flex-col justify-center items-center p-6 sm:p-7 rounded-2xl border border-white/[0.09] bg-gradient-to-b from-[#181126]/90 via-[#100a1c]/90 to-[#090510]/95 backdrop-blur-xl shadow-[0_8px_32px_rgba(0,0,0,0.36)] transition-all duration-300 hover:border-euphoria-gold/45 hover:shadow-[0_12px_40px_rgba(175,153,71,0.12)] min-h-[290px] overflow-hidden"
+              <div
+                ref={emblaRef}
+                className="overflow-hidden cursor-grab active:cursor-grabbing py-2 -mx-1 px-1"
+              >
+                <div className="flex -ml-4 sm:-ml-6 touch-pan-y">
+                  {renderedSlides.map((sponsor) => (
+                    <div
+                      key={sponsor.uniqueKey}
+                      className="min-w-0 shrink-0 grow-0 basis-[90%] sm:basis-1/2 lg:basis-1/3 pl-4 sm:pl-6"
                     >
+                      <motion.div
+                        whileHover={{ y: -4 }}
+                        transition={{ duration: 0.3, ease: "easeOut" }}
+                        className="group relative h-full flex flex-col justify-center items-center p-6 sm:p-7 rounded-2xl border border-white/[0.09] bg-gradient-to-b from-[#181126]/90 via-[#100a1c]/90 to-[#090510]/95 backdrop-blur-xl shadow-[0_8px_32px_rgba(0,0,0,0.36)] transition-all duration-300 hover:border-euphoria-gold/45 hover:shadow-[0_12px_40px_rgba(175,153,71,0.12)] min-h-[290px] overflow-hidden"
+                      >
+                        {/* Ambient gradient glows */}
+                        <div className="absolute -top-24 -right-24 w-44 h-44 bg-euphoria-gold/5 rounded-full blur-3xl pointer-events-none group-hover:bg-euphoria-gold/15 transition-all duration-500" />
+                        <div className="absolute -bottom-24 -left-24 w-44 h-44 bg-euphoria-purple/5 rounded-full blur-3xl pointer-events-none group-hover:bg-euphoria-purple/15 transition-all duration-500" />
 
+                        {/* Center Prominent Logo Stage (High Contrast & Undistorted Contain) */}
+                        <div className="w-full relative h-36 sm:h-40 rounded-xl bg-gradient-to-b from-white/95 to-white/90 p-4 sm:p-5 flex items-center justify-center shadow-[inset_0_1px_1px_rgba(255,255,255,0.4),0_4px_16px_rgba(0,0,0,0.25)] border border-white/20 group-hover:shadow-[0_8px_24px_rgba(175,153,71,0.18)] transition-all duration-300 z-10">
+                          <img
+                            src={sponsor.logoUrl || sponsor.logo}
+                            alt={sponsor.name}
+                            className="w-full h-full object-contain filter drop-shadow-sm transition-transform duration-300 group-hover:scale-105"
+                            loading="lazy"
+                          />
+                        </div>
 
-                      {/* Ambient gradient glows */}
-                      <div className="absolute -top-24 -right-24 w-44 h-44 bg-euphoria-gold/5 rounded-full blur-3xl pointer-events-none group-hover:bg-euphoria-gold/15 transition-all duration-500" />
-                      <div className="absolute -bottom-24 -left-24 w-44 h-44 bg-euphoria-purple/5 rounded-full blur-3xl pointer-events-none group-hover:bg-euphoria-purple/15 transition-all duration-500" />
-
-                      {/* Center Prominent Logo Stage (High Contrast & Undistorted Contain) */}
-                      <div className="w-full relative h-36 sm:h-40 rounded-xl bg-gradient-to-b from-white/95 to-white/90 p-4 sm:p-5 flex items-center justify-center shadow-[inset_0_1px_1px_rgba(255,255,255,0.4),0_4px_16px_rgba(0,0,0,0.25)] border border-white/20 group-hover:shadow-[0_8px_24px_rgba(175,153,71,0.18)] transition-all duration-300 z-10">
-                        <img
-                          src={sponsor.logo}
-                          alt={sponsor.name}
-                          className="w-full h-full object-contain filter drop-shadow-sm transition-transform duration-300 group-hover:scale-105"
-                          loading="lazy"
-                        />
-                      </div>
-
-                      {/* Sponsor Name */}
-                      <h4 className="text-base sm:text-lg font-bold text-white group-hover:text-euphoria-gold transition-colors duration-200 mt-4 text-center z-10">
-                        {sponsor.name}
-                      </h4>
-                    </motion.div>
-                  </div>
-                ))}
+                        {/* Sponsor Name */}
+                        <h4 className="text-base sm:text-lg font-bold text-white group-hover:text-euphoria-gold transition-colors duration-200 mt-4 text-center z-10">
+                          {sponsor.name}
+                        </h4>
+                      </motion.div>
+                    </div>
+                  ))}
+                </div>
               </div>
-            </div>
 
-            {/* Pagination Dots (Visual Indicator of Current Slide) */}
-            <div className="flex items-center justify-center gap-2 mt-6 sm:mt-8">
-              {scrollSnaps.map((_, index) => (
-                <button
-                  key={index}
-                  type="button"
-                  onClick={() => scrollTo(index)}
-                  role="tab"
-                  aria-selected={selectedIndex === index}
-                  aria-label={`Go to sponsor ${index + 1}`}
-                  className={`h-2 rounded-full transition-all duration-300 cursor-pointer ${selectedIndex === index
-                      ? "w-7 sm:w-8 bg-gradient-to-r from-euphoria-gold to-euphoria-purple shadow-[0_0_12px_rgba(175,153,71,0.5)]"
-                      : "w-2 bg-white/20 hover:bg-white/40"
-                    }`}
-                />
-              ))}
+              {/* Pagination Dots: Rendered matching active sponsor count */}
+              {activeSponsors.length > 1 && (
+                <div className="flex items-center justify-center gap-2 mt-6 sm:mt-8">
+                  {activeSponsors.map((_, index) => {
+                    const isDotActive = (selectedIndex % activeSponsors.length) === index;
+                    return (
+                      <button
+                        key={index}
+                        type="button"
+                        onClick={() => scrollTo(index)}
+                        role="tab"
+                        aria-selected={isDotActive}
+                        aria-label={`Go to sponsor ${index + 1}`}
+                        className={`h-2 rounded-full transition-all duration-300 cursor-pointer ${
+                          isDotActive
+                            ? "w-7 sm:w-8 bg-gradient-to-r from-euphoria-gold to-euphoria-purple shadow-[0_0_12px_rgba(175,153,71,0.5)]"
+                            : "w-2 bg-white/20 hover:bg-white/40"
+                        }`}
+                      />
+                    );
+                  })}
+                </div>
+              )}
             </div>
-          </div>
+          )}
         </div>
 
         {/* ═════════════════════════════════════════════════════════

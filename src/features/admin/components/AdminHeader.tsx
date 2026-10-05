@@ -10,7 +10,7 @@ interface AdminHeaderProps {
 }
 
 export function AdminHeader({ onRefresh, isRefreshing = false }: AdminHeaderProps) {
-  const { user, logout } = useAuth();
+  const { user, logout } = useAuth("admin");
   const navigate = useNavigate();
 
   const handleSignOut = () => {

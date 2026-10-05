@@ -263,12 +263,12 @@ export function AdminPassHoldersTab({ isAdmin }: AdminPassHoldersTabProps) {
 
         <Card className="border border-white/[0.08] bg-[#16112c] p-4 shadow-lg">
           <span className="text-[11px] font-bold uppercase tracking-wider text-white/50 block">
-            Confirmed Orders
+            Confirmed Pass Holders
           </span>
           <div className="mt-2 flex items-baseline justify-between">
             <span className="text-2xl font-black text-cyan-300">{summary.confirmedCount}</span>
             <Badge variant="outline" className="text-[10px] border-cyan-500/30 text-cyan-400 bg-cyan-500/10">
-              Confirmed
+              Paid Passes
             </Badge>
           </div>
         </Card>

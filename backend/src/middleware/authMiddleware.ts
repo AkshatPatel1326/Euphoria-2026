@@ -42,7 +42,12 @@ export const requireAuth = (
       id: decoded.id,
       email: decoded.email,
       role: decoded.role,
+      scannerId: decoded.scannerId,
+      sessionToken: decoded.sessionToken,
     };
+    if (decoded.scannerId) {
+      req.scannerId = decoded.scannerId;
+    }
     next();
   } catch (error) {
     if (error instanceof jwt.TokenExpiredError) {

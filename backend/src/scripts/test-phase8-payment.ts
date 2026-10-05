@@ -144,7 +144,7 @@ async function runTests() {
   // G. Altered whitespace in callback productinfo → FALSE
   // When gateway signs a payload with trailing whitespace, altering that whitespace fails
   const callbackWithSpace = createValidCallback({
-    productinfo: "Euphoria 2026 - EUPHORIA TEST EVENT - DELETE ",
+    productinfo: "Euphoria 2026 - Battle of the Bands ",
   });
   assert(
     EasebuzzService.verifyResponseHash(callbackWithSpace, TEST_SALT) === true,
@@ -152,7 +152,7 @@ async function runTests() {
   );
   const trimmedSpace = {
     ...callbackWithSpace,
-    productinfo: "Euphoria 2026 - EUPHORIA TEST EVENT - DELETE",
+    productinfo: "Euphoria 2026 - Battle of the Bands",
   };
   assert(
     EasebuzzService.verifyResponseHash(trimmedSpace, TEST_SALT) === false,
@@ -163,7 +163,7 @@ async function runTests() {
   // Part 2: Productinfo Truncation & Sanitation (Initiation)
   // ─────────────────────────────────────────────────────────
   console.log("\nPart 2: Outgoing Productinfo Sanitization");
-  const longName = "Euphoria 2026 - EUPHORIA TEST EVENT - DELETE AFTER THIS TEST COMPLETE";
+  const longName = "Euphoria 2026 - Battle of the Bands Long Championship Special Performance";
   let cleanProductInfo = longName
     .replace(/[—–]/g, "-")
     .replace(/[^a-zA-Z0-9\s_-]/g, "")

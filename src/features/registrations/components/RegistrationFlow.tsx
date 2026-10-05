@@ -24,7 +24,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import type { EuphoriaEvent, ParticipantCategory, PaymentStatus } from "@/data/events";
-import { apiPost } from "@/lib/api";
+import { apiPost, formatOtpRateLimitMessage } from "@/lib/api";
 import { EuphoriaOtpInput } from "./EuphoriaOtpInput";
 import { resolveEventPoster, handlePosterError } from "@/lib/poster-resolver";
 import {
@@ -348,7 +348,7 @@ export function RegistrationFlow({
         setDebugOtp(res.data.debugOtp);
       }
     } catch (err) {
-      setOtpError(err instanceof Error ? err.message : "Failed to send verification code.");
+      setOtpError(formatOtpRateLimitMessage(err, "Failed to send verification code."));
     } finally {
       setIsSendingOtp(false);
     }

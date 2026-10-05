@@ -36,6 +36,7 @@ import {
   VolumeX,
 } from "lucide-react";
 import { ScannerResultCard } from "@/features/passes/components/ScannerResultCard";
+import { getFestivalPassValidityDays } from "@/config/festivalPassConfig";
 
 interface FestivalDayConfig {
   day: number;
@@ -119,7 +120,7 @@ export function AdminScannerTab({ isAdmin }: { isAdmin: boolean }) {
 
   // Configuration & Gate State
   const [config, setConfig] = useState<ScannerConfigResponse["data"] | null>(null);
-  const [selectedDay, setSelectedDay] = useState<number>(1); // Default to 28 OCT 2026 (Day 1)
+  const [selectedDay, setSelectedDay] = useState<number>(2); // Default to first active festival day (29 OCT 2026)
   const [selectedGate, setSelectedGate] = useState<string>("Gate 1 (Main Entrance)");
   const [customGate, setCustomGate] = useState<string>("");
   const [totalEntries, setTotalEntries] = useState<number>(0);
@@ -151,8 +152,10 @@ export function AdminScannerTab({ isAdmin }: { isAdmin: boolean }) {
     try {
       const res = await apiGet<ScannerConfigResponse>("/admin/passes/scanner-config");
       setConfig(res.data);
-      if (res.data.currentDay && res.data.currentDay !== 1) {
+      if (res.data.currentDay && res.data.isDayActive) {
         setSelectedDay(res.data.currentDay);
+      } else if (res.data.activeDays && res.data.activeDays.length > 0) {
+        setSelectedDay(res.data.activeDays[0].day);
       }
       setTotalEntries(res.data.totalDayEntries || 0);
 
@@ -212,13 +215,38 @@ export function AdminScannerTab({ isAdmin }: { isAdmin: boolean }) {
     [soundEnabled]
   );
 
+  const getDayDisplayName = useCallback(
+    (dayNum?: number): string => {
+      if (!dayNum) return "Festival Day";
+      const found = config?.festivalDays?.find((d) => d.day === dayNum);
+      if (found) return found.name;
+      const validity = getFestivalPassValidityDays().find((d) => d.day === dayNum);
+      return validity?.name || `Day ${dayNum}`;
+    },
+    [config]
+  );
+
+  // Always keep refs up to date with the latest selectedDay and activeGate
+  // so continuous frame analysis loops never read stale closure state.
+  const selectedDayRef = useRef<number>(selectedDay);
+  useEffect(() => {
+    selectedDayRef.current = selectedDay;
+  }, [selectedDay]);
+
+  const activeGate =
+    selectedGate === "custom" ? customGate.trim() || "Custom Gate" : selectedGate;
+  const activeGateRef = useRef<string>(activeGate);
+  useEffect(() => {
+    activeGateRef.current = activeGate;
+  }, [activeGate]);
+
   // Core scan execution handler
   const handleValidateScan = useCallback(
     async (tokenOrTicket: string) => {
       if (!tokenOrTicket || isProcessing || isCooldownRef.current) return;
 
-      const activeGate =
-        selectedGate === "custom" ? customGate.trim() || "Custom Gate" : selectedGate;
+      const targetGate = activeGateRef.current || (selectedGate === "custom" ? customGate.trim() || "Custom Gate" : selectedGate);
+      const targetDay = selectedDayRef.current || selectedDay;
 
       setIsProcessing(true);
       isCooldownRef.current = true;
@@ -228,8 +256,8 @@ export function AdminScannerTab({ isAdmin }: { isAdmin: boolean }) {
           "/admin/passes/scan-entry",
           {
             tokenOrTicket: tokenOrTicket.trim(),
-            day: selectedDay,
-            gate: activeGate,
+            day: targetDay,
+            gate: targetGate,
           }
         );
 
@@ -265,12 +293,13 @@ export function AdminScannerTab({ isAdmin }: { isAdmin: boolean }) {
           playAudioFeedback("error");
         }
       } catch (err: any) {
+        const targetDay = selectedDayRef.current || selectedDay;
         setScanResult({
           status: "INVALID",
           message: err.message || "Failed to validate scan",
           entryAllowed: false,
-          day: selectedDay,
-          dayName: selectedDay === 1 ? "28 OCT 2026" : selectedDay === 2 ? "29 OCT 2026" : "30 OCT 2026",
+          day: targetDay,
+          dayName: getDayDisplayName(targetDay),
         });
         playAudioFeedback("error");
       } finally {
@@ -281,7 +310,7 @@ export function AdminScannerTab({ isAdmin }: { isAdmin: boolean }) {
         }, 2500);
       }
     },
-    [isProcessing, selectedGate, customGate, selectedDay, playAudioFeedback]
+    [isProcessing, selectedGate, customGate, selectedDay, playAudioFeedback, getDayDisplayName]
   );
 
   // Manual ticket validation submit
@@ -373,7 +402,7 @@ export function AdminScannerTab({ isAdmin }: { isAdmin: boolean }) {
             inversionAttempts: "dontInvert",
           });
 
-          if (code && code.data && !isCooldownRef.current && !isProcessing) {
+          if (code && code.data && !isCooldownRef.current && !isProcessing && !scanResult) {
             handleValidateScan(code.data);
           }
         }
@@ -390,7 +419,7 @@ export function AdminScannerTab({ isAdmin }: { isAdmin: boolean }) {
         cancelAnimationFrame(animationFrameRef.current);
       }
     };
-  }, [cameraActive, isProcessing, handleValidateScan]);
+  }, [cameraActive, isProcessing, handleValidateScan, scanResult]);
 
   // Clean up stream on unmount
   useEffect(() => {
@@ -417,27 +446,47 @@ export function AdminScannerTab({ isAdmin }: { isAdmin: boolean }) {
                 <div className="flex items-center gap-2 mt-1">
                   <Select
                     value={String(selectedDay)}
-                    onValueChange={(val) => setSelectedDay(Number(val))}
+                    onValueChange={(val) => {
+                      const num = Number(val);
+                      selectedDayRef.current = num;
+                      setSelectedDay(num);
+                    }}
                   >
                     <SelectTrigger className="w-[180px] h-8 bg-white/[0.04] border-white/[0.1] text-xs font-semibold text-white">
                       <SelectValue placeholder="Select Festival Day" />
                     </SelectTrigger>
                     <SelectContent className="bg-[#1a1435] border-white/[0.1] text-white text-xs">
-                      <SelectItem value="1" className="text-emerald-300 font-medium">
-                        28 OCT 2026 (Active)
-                      </SelectItem>
-                      <SelectItem value="2" className="text-emerald-300 font-medium">
-                        29 OCT 2026 (Active)
-                      </SelectItem>
-                      <SelectItem value="3" className="text-emerald-300 font-medium">
-                        30 OCT 2026 (Active)
-                      </SelectItem>
+                      {(config?.festivalDays || [
+                        { day: 1, name: "28 OCT 2026", isActive: false },
+                        { day: 2, name: "29 OCT 2026", isActive: true },
+                        { day: 3, name: "30 OCT 2026", isActive: true },
+                      ]).map((d) => (
+                        <SelectItem
+                          key={d.day}
+                          value={String(d.day)}
+                          className={d.isActive ? "text-emerald-300 font-medium" : "text-amber-300/80 font-medium"}
+                        >
+                          {d.name} {d.isActive ? "(Active)" : "(Inactive)"}
+                        </SelectItem>
+                      ))}
                     </SelectContent>
                   </Select>
 
-                  <Badge className="text-[10px] bg-emerald-500/15 text-emerald-300 border-emerald-500/30">
-                    Active
-                  </Badge>
+                  {(() => {
+                    const currentDayConfig = config?.festivalDays?.find((d) => d.day === selectedDay);
+                    const isActive = currentDayConfig ? currentDayConfig.isActive : selectedDay !== 1;
+                    return (
+                      <Badge
+                        className={`text-[10px] ${
+                          isActive
+                            ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                            : "bg-amber-500/15 text-amber-300 border-amber-500/30"
+                        }`}
+                      >
+                        {isActive ? "Active" : "Inactive"}
+                      </Badge>
+                    );
+                  })()}
                 </div>
               </div>
             </div>
@@ -489,7 +538,7 @@ export function AdminScannerTab({ isAdmin }: { isAdmin: boolean }) {
             <div className="flex items-center gap-4 border-t md:border-t-0 md:border-l border-white/[0.08] pt-3 md:pt-0 md:pl-5">
               <div>
                 <span className="text-[11px] text-white/50 block uppercase tracking-wider font-semibold">
-                  Today&apos;s Entries ({selectedDay === 1 ? "28 OCT 2026" : selectedDay === 2 ? "29 OCT 2026" : "30 OCT 2026"})
+                  Today&apos;s Entries ({getDayDisplayName(selectedDay)})
                 </span>
                 <span className="text-xl sm:text-2xl font-bold font-mono text-cyan-300">
                   {totalEntries}
@@ -684,7 +733,7 @@ export function AdminScannerTab({ isAdmin }: { isAdmin: boolean }) {
                 <span>Scan Result</span>
                 {scanResult && (
                   <Badge variant="outline" className="text-[10px] font-mono text-white/60">
-                    {scanResult.day === 1 ? "28 OCT 2026" : scanResult.day === 2 ? "29 OCT 2026" : scanResult.day === 3 ? "30 OCT 2026" : `Day ${scanResult.day}`}
+                    {getDayDisplayName(scanResult.day)}
                   </Badge>
                 )}
               </CardTitle>
@@ -696,6 +745,8 @@ export function AdminScannerTab({ isAdmin }: { isAdmin: boolean }) {
                   result={scanResult}
                   onReset={() => setScanResult(null)}
                   activeGate={currentActiveGate}
+                  isOverlay={false}
+                  autoResetDelay={4000}
                 />
               ) : (
                 <div className="p-8 border border-dashed border-white/[0.08] rounded-2xl flex flex-col items-center justify-center text-center space-y-2 text-white/40">
@@ -715,7 +766,7 @@ export function AdminScannerTab({ isAdmin }: { isAdmin: boolean }) {
               <div>
                 <CardTitle className="text-sm font-bold flex items-center gap-1.5">
                   <CheckCircle2 className="size-3.5 text-emerald-400" />
-                  Recent Gate Admissions ({selectedDay === 1 ? "28 OCT 2026" : selectedDay === 2 ? "29 OCT 2026" : "30 OCT 2026"})
+                  Recent Gate Admissions ({getDayDisplayName(selectedDay)})
                 </CardTitle>
               </div>
               <span className="text-[10px] text-white/40">Latest 10</span>
@@ -753,7 +804,7 @@ export function AdminScannerTab({ isAdmin }: { isAdmin: boolean }) {
                 </div>
               ) : (
                 <div className="py-6 text-center text-xs text-white/40 italic">
-                  No admissions recorded yet for {selectedDay === 1 ? "28 OCT 2026" : selectedDay === 2 ? "29 OCT 2026" : "30 OCT 2026"}.
+                  No admissions recorded yet for {getDayDisplayName(selectedDay)}.
                 </div>
               )}
             </CardContent>

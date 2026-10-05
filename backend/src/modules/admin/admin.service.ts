@@ -11,6 +11,10 @@ import { HttpError } from "../../lib/errors";
 import { PassQrService } from "../passes/pass-qr.service";
 import { PassQrEmailService } from "../passes/pass-qr-email.service";
 import { isQrEmailDeliveryEnabled } from "../../config/qrEmailConfig";
+import {
+  buildUnifiedRegistrationStatusFilter,
+  buildUnifiedPassStatusFilter,
+} from "./admin-status";
 import type {
   JwtUserPayload,
   AdminOverviewStats,
@@ -40,28 +44,33 @@ export class AdminService {
       ? {}
       : { event: { organizerId: currentUser.id } };
 
-    // Parallel aggregate queries for speed and efficiency
+    // Parallel aggregate queries for speed and efficiency using authoritative unified classification
     const [
       totalRegistrations,
       regConfirmed,
       regPending,
-      regCancelled,
-      regRejected,
+      regFailedCancelled,
       recentRegistrations,
       categories,
     ] = await Promise.all([
       prisma.registration.count({ where: registrationWhere }),
       prisma.registration.count({
-        where: { ...registrationWhere, status: RegistrationStatus.CONFIRMED },
+        where: {
+          ...registrationWhere,
+          ...(buildUnifiedRegistrationStatusFilter("CONFIRMED") || {}),
+        },
       }),
       prisma.registration.count({
-        where: { ...registrationWhere, status: RegistrationStatus.PENDING },
+        where: {
+          ...registrationWhere,
+          ...(buildUnifiedRegistrationStatusFilter("PENDING") || {}),
+        },
       }),
       prisma.registration.count({
-        where: { ...registrationWhere, status: RegistrationStatus.CANCELLED },
-      }),
-      prisma.registration.count({
-        where: { ...registrationWhere, status: RegistrationStatus.REJECTED },
+        where: {
+          ...registrationWhere,
+          ...(buildUnifiedRegistrationStatusFilter("FAILED_CANCELLED") || {}),
+        },
       }),
       prisma.registration.findMany({
         where: registrationWhere,
@@ -105,8 +114,7 @@ export class AdminService {
     let totalPassPurchases = 0;
     let passesConfirmed = 0;
     let passesPending = 0;
-    let passesCancelled = 0;
-    let passesRejected = 0;
+    let passesFailedCancelled = 0;
     let recentPassPurchases: PassPurchaseDetail[] = [];
     let totalRevenue = 0;
 
@@ -115,43 +123,19 @@ export class AdminService {
         totalPasses,
         pConfirmed,
         pPending,
-        pCancelled,
-        pRejected,
+        pFailedCancelled,
         recentPasses,
         revenueSum,
       ] = await Promise.all([
         prisma.passPurchase.count(),
         prisma.passPurchase.count({
-          where: {
-            OR: [
-              { payment: { status: PaymentStatus.SUCCESS } },
-              { payment: null, status: RegistrationStatus.CONFIRMED },
-            ],
-          },
+          where: buildUnifiedPassStatusFilter("CONFIRMED") || {},
         }),
         prisma.passPurchase.count({
-          where: {
-            OR: [
-              { payment: { status: PaymentStatus.PENDING } },
-              { payment: null, status: RegistrationStatus.PENDING },
-            ],
-          },
+          where: buildUnifiedPassStatusFilter("PENDING") || {},
         }),
         prisma.passPurchase.count({
-          where: {
-            OR: [
-              { payment: { status: PaymentStatus.CANCELLED } },
-              { payment: null, status: RegistrationStatus.CANCELLED },
-            ],
-          },
-        }),
-        prisma.passPurchase.count({
-          where: {
-            OR: [
-              { payment: { status: PaymentStatus.FAILED } },
-              { payment: null, status: RegistrationStatus.REJECTED },
-            ],
-          },
+          where: buildUnifiedPassStatusFilter("FAILED_CANCELLED") || {},
         }),
         prisma.passPurchase.findMany({
           include: { pass: true, payment: true, holders: { orderBy: { holderIndex: "asc" } } },
@@ -167,8 +151,7 @@ export class AdminService {
       totalPassPurchases = totalPasses;
       passesConfirmed = pConfirmed;
       passesPending = pPending;
-      passesCancelled = pCancelled;
-      passesRejected = pRejected;
+      passesFailedCancelled = pFailedCancelled;
       recentPassPurchases = recentPasses.map((p) => this.sanitizePurchase(p)) as unknown as PassPurchaseDetail[];
       totalRevenue = revenueSum._sum.amount || 0;
     } else {
@@ -190,15 +173,17 @@ export class AdminService {
       registrationsByStatus: {
         confirmed: regConfirmed,
         pending: regPending,
-        cancelled: regCancelled,
-        rejected: regRejected,
+        failedCancelled: regFailedCancelled,
+        cancelled: regFailedCancelled,
+        rejected: 0,
       },
       totalPassPurchases,
       passesByStatus: {
         confirmed: passesConfirmed,
         pending: passesPending,
-        cancelled: passesCancelled,
-        rejected: passesRejected,
+        failedCancelled: passesFailedCancelled,
+        cancelled: passesFailedCancelled,
+        rejected: 0,
       },
       totalRevenue,
       registrationsByCategory,
@@ -238,44 +223,55 @@ export class AdminService {
       };
     }
 
-    if (query.status) {
-      where.status = query.status;
-    }
-
     if (query.participantCategory) {
       where.participantCategory = query.participantCategory;
     }
 
+    const conditions: Prisma.RegistrationWhereInput[] = [];
+
+    if (query.status) {
+      const statusFilter = buildUnifiedRegistrationStatusFilter(query.status);
+      if (statusFilter) {
+        conditions.push(statusFilter);
+      }
+    }
+
     if (query.paymentStatus) {
-      where.payment = { status: query.paymentStatus };
+      conditions.push({ payment: { status: query.paymentStatus } });
     }
 
     if (query.search && query.search.trim() !== "") {
       const s = query.search.trim();
-      where.OR = [
-        { fullName: { contains: s, mode: "insensitive" } },
-        { email: { contains: s, mode: "insensitive" } },
-        { phone: { contains: s, mode: "insensitive" } },
-        { registrationNumber: { contains: s, mode: "insensitive" } },
-        { scholarNumber: { contains: s, mode: "insensitive" } },
-        { enrollmentNumber: { contains: s, mode: "insensitive" } },
-        { collegeName: { contains: s, mode: "insensitive" } },
-        { institute: { contains: s, mode: "insensitive" } },
-        { team: { name: { contains: s, mode: "insensitive" } } },
-        {
-          team: {
-            members: {
-              some: {
-                OR: [
-                  { fullName: { contains: s, mode: "insensitive" } },
-                  { email: { contains: s, mode: "insensitive" } },
-                  { phone: { contains: s, mode: "insensitive" } },
-                ],
+      conditions.push({
+        OR: [
+          { fullName: { contains: s, mode: "insensitive" } },
+          { email: { contains: s, mode: "insensitive" } },
+          { phone: { contains: s, mode: "insensitive" } },
+          { registrationNumber: { contains: s, mode: "insensitive" } },
+          { scholarNumber: { contains: s, mode: "insensitive" } },
+          { enrollmentNumber: { contains: s, mode: "insensitive" } },
+          { collegeName: { contains: s, mode: "insensitive" } },
+          { institute: { contains: s, mode: "insensitive" } },
+          { team: { name: { contains: s, mode: "insensitive" } } },
+          {
+            team: {
+              members: {
+                some: {
+                  OR: [
+                    { fullName: { contains: s, mode: "insensitive" } },
+                    { email: { contains: s, mode: "insensitive" } },
+                    { phone: { contains: s, mode: "insensitive" } },
+                  ],
+                },
               },
             },
           },
-        },
-      ];
+        ],
+      });
+    }
+
+    if (conditions.length > 0) {
+      where.AND = conditions;
     }
 
     return where;
@@ -418,39 +414,50 @@ export class AdminService {
       where.passId = query.passId.trim();
     }
 
-    if (query.status) {
-      where.status = query.status;
-    }
-
     if (query.participantCategory) {
       where.participantCategory = query.participantCategory;
     }
 
+    const conditions: Prisma.PassPurchaseWhereInput[] = [];
+
+    if (query.status) {
+      const statusFilter = buildUnifiedPassStatusFilter(query.status);
+      if (statusFilter) {
+        conditions.push(statusFilter);
+      }
+    }
+
     if (query.paymentStatus) {
-      where.payment = { status: query.paymentStatus };
+      conditions.push({ payment: { status: query.paymentStatus } });
     }
 
     if (query.search && query.search.trim() !== "") {
       const s = query.search.trim();
-      where.OR = [
-        { fullName: { contains: s, mode: "insensitive" } },
-        { email: { contains: s, mode: "insensitive" } },
-        { phone: { contains: s, mode: "insensitive" } },
-        { passNumber: { contains: s, mode: "insensitive" } },
-        { collegeName: { contains: s, mode: "insensitive" } },
-        { institute: { contains: s, mode: "insensitive" } },
-        {
-          holders: {
-            some: {
-              OR: [
-                { fullName: { contains: s, mode: "insensitive" } },
-                { email: { contains: s, mode: "insensitive" } },
-                { phone: { contains: s, mode: "insensitive" } },
-              ],
+      conditions.push({
+        OR: [
+          { fullName: { contains: s, mode: "insensitive" } },
+          { email: { contains: s, mode: "insensitive" } },
+          { phone: { contains: s, mode: "insensitive" } },
+          { passNumber: { contains: s, mode: "insensitive" } },
+          { collegeName: { contains: s, mode: "insensitive" } },
+          { institute: { contains: s, mode: "insensitive" } },
+          {
+            holders: {
+              some: {
+                OR: [
+                  { fullName: { contains: s, mode: "insensitive" } },
+                  { email: { contains: s, mode: "insensitive" } },
+                  { phone: { contains: s, mode: "insensitive" } },
+                ],
+              },
             },
           },
-        },
-      ];
+        ],
+      });
+    }
+
+    if (conditions.length > 0) {
+      where.AND = conditions;
     }
 
     return where;
@@ -1293,6 +1300,89 @@ export class AdminService {
         ? `Delivered QR emails to ${sent} eligible holder(s). ${failed} failed.`
         : `Email delivery disabled. Simulated QR delivery to ${sent} eligible holder(s). ${failed} failed.`,
       details: results,
+    };
+  }
+
+  /**
+   * Recovers/Finds an existing confirmed Festival Pass by Order ID (passNumber).
+   * Feature #7: Reuses the EXISTING pass, holder, and qrToken without regenerating anything.
+   * Strictly Role.ADMIN only.
+   */
+  public static async recoverPassByOrderId(
+    orderId: string,
+    currentUser: JwtUserPayload
+  ) {
+    if (currentUser.role !== "ADMIN") {
+      throw new HttpError("Access Denied: Only administrators can recover pass QR credentials.", 403);
+    }
+
+    const cleanOrderId = String(orderId || "").trim().toUpperCase();
+    if (!cleanOrderId) {
+      throw new HttpError("Please provide a valid Order ID to look up.", 400);
+    }
+
+    const purchase = await prisma.passPurchase.findFirst({
+      where: {
+        OR: [
+          { passNumber: cleanOrderId },
+          { passNumber: { equals: cleanOrderId, mode: "insensitive" } },
+        ],
+      },
+      include: {
+        pass: true,
+        holders: {
+          orderBy: { holderIndex: "asc" },
+        },
+        payment: true,
+      },
+    });
+
+    if (!purchase) {
+      throw new HttpError(`No pass found with Order ID "${cleanOrderId}". Please verify the Order ID.`, 404);
+    }
+
+    if (purchase.status !== RegistrationStatus.CONFIRMED) {
+      throw new HttpError(
+        `Pass purchase with Order ID "${purchase.passNumber}" is ${purchase.status}. QR recovery is only permitted for CONFIRMED passes.`,
+        400
+      );
+    }
+
+    if (!purchase.holders || purchase.holders.length === 0) {
+      throw new HttpError(`No pass holders found associated with Order ID "${purchase.passNumber}".`, 404);
+    }
+
+    const validHolders = purchase.holders.filter((h) => Boolean(h.qrToken));
+    if (validHolders.length === 0) {
+      throw new HttpError(
+        `Pass with Order ID "${purchase.passNumber}" does not have a provisioned QR token.`,
+        400
+      );
+    }
+
+    return {
+      id: purchase.id,
+      orderId: purchase.passNumber,
+      orderSource: purchase.orderSource,
+      status: purchase.status,
+      fullName: purchase.fullName,
+      email: purchase.email,
+      phone: purchase.phone,
+      participantCategory: purchase.participantCategory,
+      collegeName: purchase.collegeName,
+      passName: purchase.pass?.name || "Festival Pass",
+      createdAt: purchase.createdAt,
+      holders: purchase.holders.map((h) => {
+        const { qrToken, ...rest } = h;
+        const isValidEmail = PassQrEmailService.isValidEmail(h.email);
+        const isQrReady = Boolean(qrToken && h.isActive && isValidEmail);
+        return {
+          ...rest,
+          hasQr: Boolean(qrToken),
+          isQrReady,
+          isValidEmail,
+        };
+      }),
     };
   }
 }

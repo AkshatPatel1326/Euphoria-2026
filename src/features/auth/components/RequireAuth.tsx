@@ -1,4 +1,5 @@
 import { useAuth } from "@/hooks/use-auth";
+import type { PortalType } from "@/lib/auth-store";
 import { Loader2, ShieldAlert, LogOut, ArrowRight } from "lucide-react";
 import type { ReactNode } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router";
@@ -10,9 +11,16 @@ interface RequireAuthProps {
 }
 
 export function RequireAuth({ children, allowedRoles }: RequireAuthProps) {
-  const { isLoading, isAuthenticated, user, logout } = useAuth();
   const location = useLocation();
   const navigate = useNavigate();
+
+  const portal: PortalType = location.pathname.startsWith("/admin")
+    ? "admin"
+    : location.pathname.startsWith("/scanner") || location.pathname.startsWith("/entry")
+    ? "scanner"
+    : "general";
+
+  const { isLoading, isAuthenticated, user, logout } = useAuth(portal);
 
   if (isLoading) {
     return (

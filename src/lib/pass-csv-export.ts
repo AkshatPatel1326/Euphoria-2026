@@ -1,4 +1,5 @@
 import type { AdminPassPurchase } from "../types/admin";
+import { getAdminUnifiedStatus } from "./admin-status";
 
 export const PASS_CSV_HEADERS = [
   "Order ID",
@@ -17,6 +18,7 @@ export const PASS_CSV_HEADERS = [
   "Semester",
   "Pass Name",
   "Quantity",
+  "Admin Status",
   "Order Status",
   "Payment Status",
   "Amount",
@@ -42,6 +44,7 @@ export interface PassCsvRow {
   semester: string;
   passName: string;
   quantity: number;
+  adminStatus: string;
   orderStatus: string;
   paymentStatus: string;
   amount: number | string;
@@ -131,6 +134,10 @@ export function expandPassPurchaseToRows(purchase: AdminPassPurchase): PassCsvRo
       semester: purchase.semester || "",
       passName: purchase.pass?.name || "",
       quantity: purchase.quantity,
+      adminStatus:
+        getAdminUnifiedStatus(purchase) === "FAILED_CANCELLED"
+          ? "FAILED / CANCELLED"
+          : getAdminUnifiedStatus(purchase),
       orderStatus: purchase.status || "",
       paymentStatus: purchase.payment?.status || "UNPAID",
       amount: orderAmount,
@@ -176,6 +183,7 @@ export function generatePassPurchasesCsv(purchases: AdminPassPurchase[]): {
       escapeCsvValue(row.semester),
       escapeCsvValue(row.passName),
       escapeCsvValue(row.quantity),
+      escapeCsvValue(row.adminStatus),
       escapeCsvValue(row.orderStatus),
       escapeCsvValue(row.paymentStatus),
       escapeCsvValue(row.amount),

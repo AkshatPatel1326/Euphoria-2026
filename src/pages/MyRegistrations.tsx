@@ -21,7 +21,7 @@ import {
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
 import { SmoothCursor } from "@/components/magicui/smooth-cursor";
-import { apiPost, apiGet } from "@/lib/api";
+import { apiPost, apiGet, formatOtpRateLimitMessage } from "@/lib/api";
 import { EuphoriaOtpInput } from "@/features/registrations/components/EuphoriaOtpInput";
 
 interface GuestRegistration {
@@ -148,7 +148,7 @@ export default function MyRegistrations() {
       }
       setStep("verify");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to send verification code");
+      setError(formatOtpRateLimitMessage(err, "Failed to send verification code"));
     } finally {
       setIsLoading(false);
     }

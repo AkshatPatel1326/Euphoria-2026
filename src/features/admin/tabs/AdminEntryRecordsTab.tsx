@@ -20,6 +20,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { toast } from "sonner";
+import { isOct28PassActive, getFestivalPassValidityDays } from "@/config/festivalPassConfig";
 import {
   Search,
   FilterX,
@@ -76,6 +77,11 @@ interface PassEntriesResponse {
 }
 
 export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
+  const validityDays = getFestivalPassValidityDays();
+  const day1Config = validityDays.find((d) => d.day === 1);
+  const day2Config = validityDays.find((d) => d.day === 2);
+  const day3Config = validityDays.find((d) => d.day === 3);
+
   const [entries, setEntries] = useState<PassEntryRecord[]>([]);
   const [pagination, setPagination] = useState({
     page: 1,
@@ -200,7 +206,7 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
 
         <Card className="border border-white/[0.08] bg-[#16112c] p-4 shadow-lg">
           <span className="text-[11px] font-bold uppercase tracking-wider text-white/50 block">
-            29 OCT 2026 Entries
+            {day2Config?.name || "Day 2"} Entries
           </span>
           <div className="mt-2 flex items-baseline justify-between">
             <span className="text-2xl font-black text-emerald-300">{summary.day2Count}</span>
@@ -212,7 +218,7 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
 
         <Card className="border border-white/[0.08] bg-[#16112c] p-4 shadow-lg">
           <span className="text-[11px] font-bold uppercase tracking-wider text-white/50 block">
-            30 OCT 2026 Entries
+            {day3Config?.name || "Day 3"} Entries
           </span>
           <div className="mt-2 flex items-baseline justify-between">
             <span className="text-2xl font-black text-emerald-300">{summary.day3Count}</span>
@@ -224,12 +230,19 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
 
         <Card className="border border-white/[0.08] bg-[#16112c] p-4 shadow-lg">
           <span className="text-[11px] font-bold uppercase tracking-wider text-white/50 block">
-            28 OCT 2026 Entries
+            {day1Config?.name || "Day 1"} Entries
           </span>
           <div className="mt-2 flex items-baseline justify-between">
             <span className="text-2xl font-black text-purple-300">{summary.day1Count}</span>
-            <Badge variant="outline" className="text-[10px] border-purple-500/30 text-purple-300 bg-purple-500/10">
-              Active
+            <Badge
+              variant="outline"
+              className={
+                day1Config?.isActive
+                  ? "text-[10px] border-emerald-500/30 text-emerald-400 bg-emerald-500/10"
+                  : "text-[10px] border-amber-500/30 text-amber-400 bg-amber-500/10"
+              }
+            >
+              {day1Config?.isActive ? "Active" : "Decision Pending"}
             </Badge>
           </div>
         </Card>
@@ -252,7 +265,7 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
         </div>
 
         {/* Day Filter */}
-        <div className="w-full md:w-44">
+        <div className="w-full md:w-52">
           <Select
             value={selectedDay}
             onValueChange={(val) => {
@@ -265,9 +278,11 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
             </SelectTrigger>
             <SelectContent className="bg-[#140f26] border-white/10 text-white">
               <SelectItem value="all">All Festival Dates</SelectItem>
-              <SelectItem value="1">28 OCT 2026 (Active)</SelectItem>
-              <SelectItem value="2">29 OCT 2026 (Active)</SelectItem>
-              <SelectItem value="3">30 OCT 2026 (Active)</SelectItem>
+              <SelectItem value="1">
+                {day1Config?.name || "Day 1"} {day1Config?.isActive ? "(Active)" : "(Decision Pending)"}
+              </SelectItem>
+              <SelectItem value="2">{day2Config?.name || "Day 2"} (Active)</SelectItem>
+              <SelectItem value="3">{day3Config?.name || "Day 3"} (Active)</SelectItem>
             </SelectContent>
           </Select>
         </div>
@@ -405,7 +420,7 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
                             : "bg-blue-500/10 border-blue-500/30 text-blue-400"
                         }`}
                       >
-                        {entry.day === 1 ? "28 OCT 2026" : entry.day === 2 ? "29 OCT 2026" : entry.day === 3 ? "30 OCT 2026" : `Day ${entry.day}`}
+                        {validityDays.find((d) => d.day === entry.day)?.name || `Day ${entry.day}`}
                       </Badge>
                     </TableCell>
 

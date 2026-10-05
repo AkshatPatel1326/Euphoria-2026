@@ -8,6 +8,7 @@ import type {
   AdminRegistration,
   AdminPassPurchase,
 } from "@/types/admin";
+import { getAdminUnifiedStatus } from "@/lib/admin-status";
 import { generatePassPurchasesCsv } from "@/lib/pass-csv-export";
 import { toast } from "sonner";
 import {
@@ -114,6 +115,7 @@ export function AdminExportTab({ stats }: AdminExportTabProps) {
         "Registration Type",
         "Team Name",
         "Team Members",
+        "Admin Status",
         "Registration Status",
         "Payment Status",
         "Amount (INR)",
@@ -131,6 +133,7 @@ export function AdminExportTab({ stats }: AdminExportTabProps) {
       const rows = data.map((r) => {
         const teamMembers =
           r.team?.members.map((m) => `${m.fullName} (${m.email})`).join("; ") || "";
+        const unifiedStatus = getAdminUnifiedStatus(r);
         return [
           escapeCSV(r.registrationNumber),
           escapeCSV(r.fullName),
@@ -150,6 +153,7 @@ export function AdminExportTab({ stats }: AdminExportTabProps) {
           escapeCSV(r.event?.registrationType || ""),
           escapeCSV(r.team?.name || ""),
           escapeCSV(teamMembers),
+          escapeCSV(unifiedStatus === "FAILED_CANCELLED" ? "FAILED / CANCELLED" : unifiedStatus),
           escapeCSV(r.status),
           escapeCSV(r.payment?.status || "UNPAID"),
           escapeCSV(r.payment?.amount ?? r.event?.fee ?? 0),

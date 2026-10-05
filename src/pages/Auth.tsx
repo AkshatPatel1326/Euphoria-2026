@@ -58,7 +58,7 @@ function resolveRedirectForRole(
 }
 
 function Auth({ redirectAfterAuth, portal = "general" }: AuthProps = {}) {
-  const { user, isLoading: authLoading, isAuthenticated, login, adminLogin, scannerLogin } = useAuth();
+  const { user, isLoading: authLoading, isAuthenticated, login, adminLogin, scannerLogin } = useAuth(portal);
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const [isLoading, setIsLoading] = useState(false);
@@ -166,15 +166,24 @@ function Auth({ redirectAfterAuth, portal = "general" }: AuthProps = {}) {
             <form onSubmit={handleLogin}>
               <CardContent className="space-y-4">
                 <div className="relative">
-                  <Mail className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+                  {portal === "scanner" ? (
+                    <QrCode className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+                  ) : (
+                    <Mail className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+                  )}
                   <Input
-                    placeholder="name@example.com"
-                    type="email"
+                    placeholder={
+                      portal === "scanner"
+                        ? "Scanner ID (e.g. SCANNER-01) or Email"
+                        : "name@example.com"
+                    }
+                    type={portal === "scanner" ? "text" : "email"}
                     className="pl-9"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     disabled={isLoading}
                     required
+                    autoCapitalize={portal === "scanner" ? "characters" : "none"}
                   />
                 </div>
                 <div className="relative">
@@ -190,7 +199,9 @@ function Auth({ redirectAfterAuth, portal = "general" }: AuthProps = {}) {
                   />
                 </div>
                 {error && (
-                  <p className="text-sm text-red-500 font-medium">{error}</p>
+                  <div className="p-3 rounded-lg border bg-red-500/10 border-red-500/30 text-red-400 text-xs font-semibold leading-relaxed">
+                    {error}
+                  </div>
                 )}
               </CardContent>
               <CardFooter className="pt-2">

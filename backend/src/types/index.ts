@@ -40,10 +40,13 @@ export interface JwtUserPayload {
   id: string;
   email: string;
   role: Role;
+  scannerId?: string;
+  sessionToken?: string;
 }
 
 export interface AuthenticatedRequest extends Request {
   user?: JwtUserPayload;
+  scannerId?: string;
 }
 
 export interface RegisterInput {
@@ -80,6 +83,7 @@ export interface SafeUser {
   year: string | null;
   city: string | null;
   isEmailVerified: boolean;
+  scannerId?: string;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -297,6 +301,7 @@ export interface AdminOverviewStats {
     pending: number;
     cancelled: number;
     rejected: number;
+    failedCancelled?: number;
   };
   totalPassPurchases: number;
   passesByStatus: {
@@ -304,6 +309,7 @@ export interface AdminOverviewStats {
     pending: number;
     cancelled: number;
     rejected: number;
+    failedCancelled?: number;
   };
   totalRevenue: number;
   registrationsByCategory: Array<{

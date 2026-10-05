@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
 import {
   CheckCircle2,
   XCircle,
@@ -6,12 +6,15 @@ import {
   Ban,
   AlertTriangle,
   RotateCcw,
-  User,
-  Ticket,
   Calendar,
   MapPin,
+  Ticket,
+  User,
+  ShieldAlert,
+  ArrowRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { getFestivalPassValidityDays } from "@/config/festivalPassConfig";
 
 export interface ScannerResultData {
   status:
@@ -22,6 +25,7 @@ export interface ScannerResultData {
     | "UNCONFIRMED"
     | "DAY_DISABLED"
     | "INVALID_DAY"
+    | "MANUAL_VERIFICATION"
     | string;
   message?: string;
   entryAllowed?: boolean;
@@ -54,290 +58,450 @@ interface ScannerResultCardProps {
   result: ScannerResultData;
   onReset: () => void;
   activeGate?: string;
+  autoResetDelay?: number; // In milliseconds, default 4000 (4 seconds). Pass 0 to disable.
+  isOverlay?: boolean; // When true, renders as high-visibility modal takeover
 }
 
 export const ScannerResultCard: React.FC<ScannerResultCardProps> = ({
   result,
   onReset,
   activeGate,
+  autoResetDelay = 4000,
+  isOverlay = false,
 }) => {
   const isAllowed = result.status === "VALID" || result.entryAllowed === true;
 
+  // Auto-reset timer state
+  const [timeLeftMs, setTimeLeftMs] = useState<number>(autoResetDelay);
+  const resetFiredRef = useRef<boolean>(false);
+
+  // Derive configured festival date label
   const getFestivalDateLabel = (day?: number, dayName?: string) => {
-    if (day === 1 || dayName?.includes("28") || dayName?.toLowerCase().includes("day 1")) return "28 OCT 2026";
-    if (day === 2 || dayName?.includes("29") || dayName?.toLowerCase().includes("day 2")) return "29 OCT 2026";
-    if (day === 3 || dayName?.includes("30") || dayName?.toLowerCase().includes("day 3")) return "30 OCT 2026";
-    return dayName || (day ? `Festival Day ${day}` : "Festival Pass");
+    if (dayName) return dayName;
+    if (day) {
+      const validityDay = getFestivalPassValidityDays().find((d) => d.day === day);
+      if (validityDay) return validityDay.name;
+      return `Festival Day ${day}`;
+    }
+    return "Festival Pass";
   };
 
   const festivalDate = getFestivalDateLabel(result.day, result.dayName);
+  const gateDisplay = result.gate || activeGate || "Gate 1 (Main Entrance)";
 
-  // Configuration per status
-  const getStatusConfig = () => {
+  // Format timestamp helper
+  const formatTime = (dateInput?: string | Date) => {
+    if (!dateInput) return "";
+    try {
+      return new Date(dateInput).toLocaleTimeString("en-IN", {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+      });
+    } catch {
+      return "";
+    }
+  };
+
+  // Keyboard shortcut listener (Space, Enter, Escape resets scanner immediately)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === " " || e.key === "Enter" || e.key === "Escape") {
+        e.preventDefault();
+        onReset();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onReset]);
+
+  // Auto-reset countdown effect
+  useEffect(() => {
+    if (autoResetDelay <= 0) return;
+
+    setTimeLeftMs(autoResetDelay);
+    resetFiredRef.current = false;
+    const intervalMs = 50;
+
+    const timer = setInterval(() => {
+      setTimeLeftMs((prev) => {
+        const next = prev - intervalMs;
+        if (next <= 0 && !resetFiredRef.current) {
+          resetFiredRef.current = true;
+          clearInterval(timer);
+          onReset();
+          return 0;
+        }
+        return next;
+      });
+    }, intervalMs);
+
+    return () => clearInterval(timer);
+  }, [result, autoResetDelay, onReset]);
+
+  // Visual Theme Configuration per Status
+  const getThemeConfig = () => {
     switch (result.status) {
       case "VALID":
         return {
           title: "ENTRY ALLOWED",
-          subtitle: "Valid Festival Pass",
-          badgeText: "ENTRY ALLOWED",
-          theme: "allowed" as const,
-          icon: <CheckCircle2 className="size-8 sm:size-10 text-emerald-400 shrink-0" />,
-          cardBorder: "border-emerald-500/60",
-          cardBg: "bg-[#0c1a14]",
-          bannerBg: "bg-emerald-500 text-black",
-          bannerText: "text-black",
-          headerTitleColor: "text-emerald-400",
-          accentColor: "text-emerald-300",
+          badgeBanner: "✓ ENTRY ALLOWED — VALID PASS",
+          badgePill: "ADMIT ATTENDEE",
+          subtitle: "Valid Euphoria 2026 Festival Pass",
+          themeColor: "emerald",
+          headerBg: "bg-emerald-600",
+          headerBorder: "border-emerald-400",
+          headerText: "text-white",
+          cardBg: "bg-[#0b1f14]",
+          cardBorder: "border-emerald-500",
+          iconBg: "bg-emerald-500/20 border border-emerald-400/40 text-emerald-400",
+          icon: <CheckCircle2 className="size-16 sm:size-20 md:size-24 text-emerald-400 shrink-0" />,
+          buttonBg: "bg-emerald-500 hover:bg-emerald-400 active:bg-emerald-600 text-black",
+          progressBg: "bg-emerald-400",
         };
+
       case "ALREADY_USED":
         return {
-          title: "ALREADY USED",
-          subtitle: "This pass has already been used for entry on this date.",
-          badgeText: "ENTRY DENIED",
-          theme: "rejected" as const,
-          icon: <Clock className="size-8 sm:size-10 text-red-400 shrink-0" />,
-          cardBorder: "border-red-500/60",
-          cardBg: "bg-[#1f0d11]",
-          bannerBg: "bg-red-500 text-white",
-          bannerText: "text-white",
-          headerTitleColor: "text-red-400",
-          accentColor: "text-red-300",
+          title: "ALREADY USED TODAY",
+          badgeBanner: "✕ ENTRY DENIED — ALREADY SCANNED TODAY",
+          badgePill: "DO NOT ADMIT",
+          subtitle: `This pass has already been used for entry on ${festivalDate}.`,
+          themeColor: "red",
+          headerBg: "bg-red-600",
+          headerBorder: "border-red-400",
+          headerText: "text-white",
+          cardBg: "bg-[#200b0f]",
+          cardBorder: "border-red-500",
+          iconBg: "bg-red-500/20 border border-red-400/40 text-red-400",
+          icon: <Clock className="size-16 sm:size-20 md:size-24 text-red-400 shrink-0" />,
+          buttonBg: "bg-red-600 hover:bg-red-500 active:bg-red-700 text-white",
+          progressBg: "bg-red-400",
         };
+
       case "INVALID":
         return {
           title: "INVALID PASS",
-          subtitle: "The QR or ticket number could not be verified.",
-          badgeText: "ENTRY DENIED",
-          theme: "rejected" as const,
-          icon: <XCircle className="size-8 sm:size-10 text-red-400 shrink-0" />,
-          cardBorder: "border-red-500/60",
-          cardBg: "bg-[#1f0d11]",
-          bannerBg: "bg-red-500 text-white",
-          bannerText: "text-white",
-          headerTitleColor: "text-red-400",
-          accentColor: "text-red-300",
+          badgeBanner: "✕ ENTRY DENIED — UNRECOGNIZED PASS",
+          badgePill: "DO NOT ADMIT",
+          subtitle: "The QR code or ticket number could not be verified in the database.",
+          themeColor: "red",
+          headerBg: "bg-red-600",
+          headerBorder: "border-red-400",
+          headerText: "text-white",
+          cardBg: "bg-[#200b0f]",
+          cardBorder: "border-red-500",
+          iconBg: "bg-red-500/20 border border-red-400/40 text-red-400",
+          icon: <XCircle className="size-16 sm:size-20 md:size-24 text-red-400 shrink-0" />,
+          buttonBg: "bg-red-600 hover:bg-red-500 active:bg-red-700 text-white",
+          progressBg: "bg-red-400",
         };
+
       case "INACTIVE":
         return {
           title: "PASS INACTIVE",
-          subtitle: "This pass is not active.",
-          badgeText: "ENTRY DENIED",
-          theme: "warning" as const,
-          icon: <AlertTriangle className="size-8 sm:size-10 text-amber-400 shrink-0" />,
-          cardBorder: "border-amber-500/60",
-          cardBg: "bg-[#1f150b]",
-          bannerBg: "bg-amber-500 text-black",
-          bannerText: "text-black",
-          headerTitleColor: "text-amber-400",
-          accentColor: "text-amber-300",
+          badgeBanner: "✕ ENTRY DENIED — PASS DEACTIVATED",
+          badgePill: "DO NOT ADMIT",
+          subtitle: "This pass has been deactivated or suspended.",
+          themeColor: "amber",
+          headerBg: "bg-amber-600",
+          headerBorder: "border-amber-400",
+          headerText: "text-black",
+          cardBg: "bg-[#241304]",
+          cardBorder: "border-amber-500",
+          iconBg: "bg-amber-500/20 border border-amber-400/40 text-amber-400",
+          icon: <AlertTriangle className="size-16 sm:size-20 md:size-24 text-amber-400 shrink-0" />,
+          buttonBg: "bg-amber-500 hover:bg-amber-400 active:bg-amber-600 text-black",
+          progressBg: "bg-amber-400",
         };
+
       case "UNCONFIRMED":
         return {
           title: "PASS NOT CONFIRMED",
-          subtitle: "This pass does not have a confirmed purchase.",
-          badgeText: "ENTRY DENIED",
-          theme: "warning" as const,
-          icon: <AlertTriangle className="size-8 sm:size-10 text-amber-400 shrink-0" />,
-          cardBorder: "border-amber-500/60",
-          cardBg: "bg-[#1f150b]",
-          bannerBg: "bg-amber-500 text-black",
-          bannerText: "text-black",
-          headerTitleColor: "text-amber-400",
-          accentColor: "text-amber-300",
+          badgeBanner: "✕ ENTRY DENIED — UNCONFIRMED PURCHASE",
+          badgePill: "DO NOT ADMIT",
+          subtitle: "This pass does not have a confirmed payment or registration.",
+          themeColor: "amber",
+          headerBg: "bg-amber-600",
+          headerBorder: "border-amber-400",
+          headerText: "text-black",
+          cardBg: "bg-[#241304]",
+          cardBorder: "border-amber-500",
+          iconBg: "bg-amber-500/20 border border-amber-400/40 text-amber-400",
+          icon: <AlertTriangle className="size-16 sm:size-20 md:size-24 text-amber-400 shrink-0" />,
+          buttonBg: "bg-amber-500 hover:bg-amber-400 active:bg-amber-600 text-black",
+          progressBg: "bg-amber-400",
         };
+
       case "DAY_DISABLED":
-        return {
-          title: "DATE DISABLED",
-          subtitle: `${festivalDate} is currently not enabled for festival entry.`,
-          badgeText: "ENTRY DENIED",
-          theme: "rejected" as const,
-          icon: <Ban className="size-8 sm:size-10 text-red-400 shrink-0" />,
-          cardBorder: "border-red-500/50",
-          cardBg: "bg-[#1f0d11]",
-          bannerBg: "bg-red-500 text-white",
-          bannerText: "text-white",
-          headerTitleColor: "text-red-400",
-          accentColor: "text-red-300",
-        };
       case "INVALID_DAY":
+        return {
+          title: "DATE NOT ACTIVE",
+          badgeBanner: "✕ ENTRY DENIED — FESTIVAL DATE INACTIVE",
+          badgePill: "DO NOT ADMIT",
+          subtitle: `${festivalDate} is currently not enabled for festival entry.`,
+          themeColor: "red",
+          headerBg: "bg-red-600",
+          headerBorder: "border-red-400",
+          headerText: "text-white",
+          cardBg: "bg-[#200b0f]",
+          cardBorder: "border-red-500",
+          iconBg: "bg-red-500/20 border border-red-400/40 text-red-400",
+          icon: <Ban className="size-16 sm:size-20 md:size-24 text-red-400 shrink-0" />,
+          buttonBg: "bg-red-600 hover:bg-red-500 active:bg-red-700 text-white",
+          progressBg: "bg-red-400",
+        };
+
+      case "MANUAL_VERIFICATION":
+        return {
+          title: "MANUAL VERIFICATION",
+          badgeBanner: "⚠ MANUAL VERIFICATION REQUIRED",
+          badgePill: "CHECK WITH ADMIN",
+          subtitle: "Please verify attendee credentials manually with an administrator.",
+          themeColor: "amber",
+          headerBg: "bg-amber-600",
+          headerBorder: "border-amber-400",
+          headerText: "text-black",
+          cardBg: "bg-[#241304]",
+          cardBorder: "border-amber-500",
+          iconBg: "bg-amber-500/20 border border-amber-400/40 text-amber-400",
+          icon: <ShieldAlert className="size-16 sm:size-20 md:size-24 text-amber-400 shrink-0" />,
+          buttonBg: "bg-amber-500 hover:bg-amber-400 active:bg-amber-600 text-black",
+          progressBg: "bg-amber-400",
+        };
+
       default:
         return {
-          title: isAllowed ? "ENTRY ALLOWED" : "ENTRY NOT ALLOWED",
-          subtitle: result.message || "Festival pass validation complete.",
-          badgeText: isAllowed ? "ENTRY ALLOWED" : "ENTRY DENIED",
-          theme: isAllowed ? ("allowed" as const) : ("rejected" as const),
+          title: isAllowed ? "ENTRY ALLOWED" : "ENTRY DENIED",
+          badgeBanner: isAllowed ? "✓ ENTRY ALLOWED" : "✕ ENTRY DENIED",
+          badgePill: isAllowed ? "ADMIT ATTENDEE" : "DO NOT ADMIT",
+          subtitle: result.message || "Festival pass verification complete.",
+          themeColor: isAllowed ? "emerald" : "red",
+          headerBg: isAllowed ? "bg-emerald-600" : "bg-red-600",
+          headerBorder: isAllowed ? "border-emerald-400" : "border-red-400",
+          headerText: "text-white",
+          cardBg: isAllowed ? "bg-[#0b1f14]" : "bg-[#200b0f]",
+          cardBorder: isAllowed ? "border-emerald-500" : "border-red-500",
+          iconBg: isAllowed
+            ? "bg-emerald-500/20 border border-emerald-400/40 text-emerald-400"
+            : "bg-red-500/20 border border-red-400/40 text-red-400",
           icon: isAllowed ? (
-            <CheckCircle2 className="size-8 sm:size-10 text-emerald-400 shrink-0" />
+            <CheckCircle2 className="size-16 sm:size-20 md:size-24 text-emerald-400 shrink-0" />
           ) : (
-            <XCircle className="size-8 sm:size-10 text-red-400 shrink-0" />
+            <XCircle className="size-16 sm:size-20 md:size-24 text-red-400 shrink-0" />
           ),
-          cardBorder: isAllowed ? "border-emerald-500/60" : "border-red-500/60",
-          cardBg: isAllowed ? "bg-[#0c1a14]" : "bg-[#1f0d11]",
-          bannerBg: isAllowed ? "bg-emerald-500 text-black" : "bg-red-500 text-white",
-          bannerText: isAllowed ? "text-black" : "text-white",
-          headerTitleColor: isAllowed ? "text-emerald-400" : "text-red-400",
-          accentColor: isAllowed ? "text-emerald-300" : "text-red-300",
+          buttonBg: isAllowed
+            ? "bg-emerald-500 hover:bg-emerald-400 active:bg-emerald-600 text-black"
+            : "bg-red-600 hover:bg-red-500 active:bg-red-700 text-white",
+          progressBg: isAllowed ? "bg-emerald-400" : "bg-red-400",
         };
     }
   };
 
-  const config = getStatusConfig();
-  const dayDisplay = festivalDate;
-  const gateDisplay = result.gate || activeGate || "Main Gate";
+  const theme = getThemeConfig();
+  const progressPercent = autoResetDelay > 0 ? Math.max(0, (timeLeftMs / autoResetDelay) * 100) : 0;
+  const secondsLeft = Math.ceil(timeLeftMs / 1000);
 
-  return (
+  // Main Card Content
+  const cardContent = (
     <div
-      className={`rounded-2xl border ${config.cardBorder} ${config.cardBg} overflow-hidden shadow-2xl transition-all animate-in fade-in zoom-in-95 duration-200`}
+      className={`w-full rounded-2xl sm:rounded-3xl border-2 sm:border-4 ${theme.cardBorder} ${theme.cardBg} overflow-hidden shadow-2xl flex flex-col transition-all`}
     >
-      {/* High-Visibility Status Banner Header */}
-      <div className={`px-4 py-2.5 flex items-center justify-between font-bold text-xs uppercase tracking-wider ${config.bannerBg}`}>
-        <span className="flex items-center gap-1.5 font-extrabold tracking-widest text-[11px] sm:text-xs">
-          {isAllowed ? "✓ ADMIT ATTENDEE" : "✕ DO NOT ADMIT"}
+      {/* 1. TOP ULTRA-BOLD STATUS BANNER */}
+      <div
+        className={`px-4 sm:px-6 py-2.5 sm:py-3.5 flex items-center justify-between font-black uppercase tracking-wider text-xs sm:text-sm border-b ${theme.headerBg} ${theme.headerText}`}
+      >
+        <span className="flex items-center gap-2 font-black tracking-widest text-xs sm:text-sm">
+          {theme.badgeBanner}
         </span>
-        <span className="font-mono text-[10px] sm:text-[11px] tracking-wide px-2 py-0.5 rounded bg-black/20 text-current font-bold">
-          {config.badgeText}
+        <span className="font-mono text-[10px] sm:text-xs tracking-wider px-2.5 py-1 rounded-md bg-black/25 text-current font-extrabold uppercase">
+          {theme.badgePill}
         </span>
       </div>
 
-      <div className="p-4 sm:p-5 space-y-4">
-        {/* Main Status Headline */}
-        <div className="flex items-start gap-3.5 sm:gap-4">
-          {config.icon}
-          <div className="flex-1 min-w-0">
-            <h3
-              className={`text-2xl sm:text-3xl font-black tracking-tight leading-tight ${config.headerTitleColor}`}
-            >
-              {config.title}
-            </h3>
-            {festivalDate && (
-              <div className="mt-1.5 flex items-center gap-1.5">
-                <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md font-mono font-bold text-xs sm:text-sm bg-white/10 text-white border border-white/15">
-                  <Calendar className="size-3.5 text-cyan-300" />
-                  {festivalDate}
-                </span>
-              </div>
-            )}
-            <p className="text-xs sm:text-sm text-white/80 font-medium mt-1.5 leading-snug">
-              {config.subtitle}
-            </p>
-          </div>
+      {/* 2. MAIN RESULT HERO SECTION (Extremely Large & Instantly Understandable) */}
+      <div className="p-5 sm:p-7 md:p-8 flex flex-col items-center text-center space-y-3 sm:space-y-4">
+        {/* Giant Status Icon */}
+        <div className={`p-3 sm:p-4 rounded-3xl ${theme.iconBg} shadow-inner`}>
+          {theme.icon}
         </div>
 
-        {/* Credential Details Box (Holder & Ticket Info) */}
-        {result.holder ? (
-          <div className="rounded-xl bg-black/40 border border-white/10 p-3.5 space-y-2.5 text-xs">
-            {/* Festival Day & Gate Tag */}
-            <div className="flex items-center justify-between pb-2 border-b border-white/[0.08] text-[11px]">
-              <span className="flex items-center gap-1 text-white/70 font-semibold uppercase tracking-wider">
-                <Calendar className="size-3.5 text-purple-300" />
-                {dayDisplay}
-              </span>
-              <span className="flex items-center gap-1 text-white/60 font-mono">
-                <MapPin className="size-3 text-cyan-300" />
-                {gateDisplay}
-              </span>
-            </div>
+        {/* ULTRA-DOMINANT RESULT HEADING */}
+        <div className="space-y-1">
+          <h2 className="text-3xl sm:text-5xl md:text-6xl font-black text-white uppercase tracking-tight leading-none">
+            {theme.title}
+          </h2>
+          <p className="text-xs sm:text-sm md:text-base font-semibold text-white/70 max-w-lg mx-auto">
+            {theme.subtitle}
+          </p>
+        </div>
 
-            {/* Holder Name */}
+        {/* 3. CREDENTIAL DETAILS (Holder, Pass, Ticket, Date) */}
+        {result.holder ? (
+          <div className="w-full max-w-xl bg-black/50 border border-white/10 rounded-2xl p-4 sm:p-5 text-left space-y-3 mt-2 shadow-inner">
+            {/* Attendee Name Header */}
             <div>
-              <span className="text-white/40 block text-[10px] uppercase font-bold tracking-wider">
-                Pass Holder
+              <span className="text-white/40 block text-[10px] sm:text-xs uppercase font-bold tracking-widest">
+                Attendee Name
               </span>
-              <span className="text-white font-extrabold text-base sm:text-lg tracking-tight block truncate">
+              <span className="text-xl sm:text-2xl md:text-3xl font-black text-white tracking-tight block truncate">
                 {result.holder.fullName}
               </span>
             </div>
 
-            {/* Ticket Number & Pass Number */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+            {/* Grid of Pass Details */}
+            <div className="grid grid-cols-2 gap-3 pt-2 border-t border-white/10 text-xs sm:text-sm">
+              <div>
+                <span className="text-white/40 block text-[10px] uppercase font-bold tracking-wider">
+                  Pass Type
+                </span>
+                <span className="text-white font-extrabold block">
+                  Festival Pass
+                </span>
+              </div>
+
               <div>
                 <span className="text-white/40 block text-[10px] uppercase font-bold tracking-wider">
                   Ticket Number
                 </span>
-                <span className="text-cyan-300 font-mono font-bold text-sm tracking-wide block select-all">
+                <span className="text-cyan-300 font-mono font-bold tracking-wider block select-all">
                   {result.holder.ticketNumber || "N/A"}
                 </span>
               </div>
+
               <div>
                 <span className="text-white/40 block text-[10px] uppercase font-bold tracking-wider">
-                  Pass Order
+                  Actual Entry Date
                 </span>
-                <span className="text-white/70 font-mono text-xs block truncate">
-                  {result.holder.passNumber}
+                <span className="text-white font-bold inline-flex items-center gap-1.5">
+                  <Calendar className="size-3 text-purple-400" />
+                  {festivalDate}
+                </span>
+              </div>
+
+              <div>
+                <span className="text-white/40 block text-[10px] uppercase font-bold tracking-wider">
+                  Entry Station / Gate
+                </span>
+                <span className="text-white/90 font-medium inline-flex items-center gap-1.5">
+                  <MapPin className="size-3 text-cyan-400" />
+                  {gateDisplay}
                 </span>
               </div>
             </div>
           </div>
         ) : (
-          /* When Holder is not available (e.g. INVALID scan) */
-          <div className="rounded-xl bg-black/40 border border-white/10 p-3 space-y-1.5 text-xs text-white/70">
-            <div className="flex items-center justify-between text-[11px]">
-              <span className="text-white/40 uppercase font-bold tracking-wider">Station</span>
-              <span className="font-mono text-white/80">{dayDisplay} · {gateDisplay}</span>
-            </div>
-            <p className="text-[11px] text-white/60">
-              Please ask the attendee for their confirmed Festival Pass QR or check their ticket number with an administrator.
+          /* When holder not available (e.g. INVALID scan) */
+          <div className="w-full max-w-xl bg-black/50 border border-white/10 rounded-2xl p-4 sm:p-5 text-center text-xs sm:text-sm text-white/70 space-y-1">
+            <span className="font-mono text-white/90 font-bold block">
+              {festivalDate} · {gateDisplay}
+            </span>
+            <p className="text-[11px] sm:text-xs text-white/50">
+              Pass identification failed. Please request a valid Euphoria 2026 Festival Pass QR or verify attendee manually.
             </p>
           </div>
         )}
 
-        {/* Prior Entry Notice for ALREADY_USED */}
+        {/* 4. ALREADY USED TODAY: Prior Entry Information Callout */}
         {result.status === "ALREADY_USED" && result.previousEntry && (
-          <div className="rounded-xl bg-red-950/60 border border-red-500/40 p-3 text-xs text-red-200 space-y-1">
-            <div className="flex items-center gap-1.5 font-bold text-red-300 uppercase tracking-wide text-[11px]">
-              <Clock className="size-3.5" />
+          <div className="w-full max-w-xl bg-red-950/80 border-2 border-red-500/60 rounded-2xl p-3.5 sm:p-4 text-left space-y-1 text-xs sm:text-sm shadow-lg">
+            <div className="flex items-center gap-2 font-black text-red-300 uppercase tracking-wider text-xs sm:text-sm">
+              <Clock className="size-4 text-red-400" />
               Prior Entry Recorded Today
             </div>
-            <div className="text-[11px] text-white/80 space-y-0.5 pt-0.5">
-              <p>
-                <span className="text-white/50">Time:</span>{" "}
-                <span className="font-mono font-semibold text-white">
-                  {new Date(result.previousEntry.enteredAt).toLocaleTimeString("en-IN", {
-                    hour: "2-digit",
-                    minute: "2-digit",
-                    second: "2-digit",
-                  })}
+            <div className="text-white/80 space-y-1 pt-1 font-medium text-xs sm:text-sm">
+              <div className="flex items-center justify-between">
+                <span className="text-white/50">First Entry Time:</span>
+                <span className="font-mono font-bold text-white text-sm sm:text-base">
+                  {formatTime(result.previousEntry.enteredAt) || "Recorded Today"}
                 </span>
-                {result.previousEntry.gate && (
-                  <> · <span className="text-white/50">Gate:</span> <span className="text-white">{result.previousEntry.gate}</span></>
-                )}
-              </p>
+              </div>
+              {result.previousEntry.gate && (
+                <div className="flex items-center justify-between">
+                  <span className="text-white/50">Entry Gate:</span>
+                  <span className="text-white font-semibold">{result.previousEntry.gate}</span>
+                </div>
+              )}
               {result.previousEntry.scannedBy && (
-                <p>
-                  <span className="text-white/50">Scanned By:</span>{" "}
-                  <span className="text-white/90">{result.previousEntry.scannedBy}</span>
-                </p>
+                <div className="flex items-center justify-between">
+                  <span className="text-white/50">Recorded By:</span>
+                  <span className="text-white/80">{result.previousEntry.scannedBy}</span>
+                </div>
               )}
             </div>
           </div>
         )}
 
-        {/* Entry Recorded Confirmation for VALID */}
+        {/* 5. SUCCESSFUL ENTRY: Confirmation Tag */}
         {isAllowed && result.entry && (
-          <div className="rounded-xl bg-emerald-950/60 border border-emerald-500/40 px-3 py-2 text-xs text-emerald-200 flex items-center justify-between">
-            <span className="flex items-center gap-1.5 font-medium text-[11px]">
-              <CheckCircle2 className="size-3.5 text-emerald-400" />
-              Gate entry recorded in system
+          <div className="w-full max-w-xl bg-emerald-950/70 border border-emerald-500/50 rounded-xl px-4 py-2 text-xs sm:text-sm text-emerald-200 flex items-center justify-between">
+            <span className="flex items-center gap-2 font-bold">
+              <CheckCircle2 className="size-4 text-emerald-400" />
+              Gate Admission Recorded
             </span>
-            <span className="font-mono text-[11px] text-emerald-300 font-semibold">
-              {new Date(result.entry.enteredAt).toLocaleTimeString("en-IN", {
-                hour: "2-digit",
-                minute: "2-digit",
-              })}
+            <span className="font-mono text-emerald-300 font-bold text-xs sm:text-sm">
+              {formatTime(result.entry.enteredAt)}
             </span>
           </div>
         )}
 
-        {/* "Scan Another" Reset Action */}
-        <Button
-          type="button"
-          onClick={onReset}
-          className="w-full h-11 cursor-pointer bg-white/10 hover:bg-white/20 active:bg-white/25 text-white font-semibold text-xs sm:text-sm tracking-wide border border-white/20 rounded-xl transition-all flex items-center justify-center gap-2 shadow-lg"
-        >
-          <RotateCcw className="size-4 text-cyan-300" />
-          Scan Another Pass
-        </Button>
+        {/* 6. RESET CONTROLS & AUTO-RESET COUNTDOWN */}
+        <div className="w-full max-w-xl pt-2 space-y-2.5">
+          {/* Main Large Reset Action Button */}
+          <Button
+            type="button"
+            onClick={onReset}
+            className={`w-full h-12 sm:h-14 cursor-pointer font-black text-sm sm:text-base uppercase tracking-wider rounded-xl sm:rounded-2xl transition-all shadow-xl flex items-center justify-center gap-2.5 ${theme.buttonBg}`}
+          >
+            <span>Scan Next Pass</span>
+            <ArrowRight className="size-5" />
+            <span className="text-[11px] font-mono opacity-60 normal-case tracking-normal">
+              (Space / Tap)
+            </span>
+          </Button>
+
+          {/* Auto-reset Progress Bar & Timer */}
+          {autoResetDelay > 0 && (
+            <div className="space-y-1">
+              <div className="w-full bg-white/10 h-1.5 rounded-full overflow-hidden">
+                <div
+                  className={`h-full transition-all duration-75 ${theme.progressBg}`}
+                  style={{ width: `${progressPercent}%` }}
+                />
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-white/40 font-mono px-1">
+                <span>Auto-reset active</span>
+                <span>Ready in {secondsLeft}s</span>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
+    </div>
+  );
+
+  // If overlay modal mode is requested (e.g. Full-viewport takeover on phone/tablet/laptop)
+  if (isOverlay) {
+    return (
+      <div
+        className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-y-auto animate-in fade-in duration-150"
+        onClick={(e) => {
+          // Clicking outer backdrop immediately resets to scanning
+          if (e.target === e.currentTarget) {
+            onReset();
+          }
+        }}
+      >
+        <div className="w-full max-w-2xl my-auto animate-in zoom-in-95 duration-150">
+          {cardContent}
+        </div>
+      </div>
+    );
+  }
+
+  // Embedded mode (e.g. inside Admin Scanner tab or inline card)
+  return (
+    <div className="w-full animate-in fade-in zoom-in-95 duration-150">
+      {cardContent}
     </div>
   );
 };

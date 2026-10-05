@@ -1,5 +1,6 @@
 import { Toaster } from "@/components/ui/sonner";
 import { RequireAuth } from "@/features/auth/components/RequireAuth";
+import { GtmTracker } from "@/components/analytics/GtmTracker";
 import React, { StrictMode, lazy, Suspense } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes, Navigate } from "react-router";
@@ -73,12 +74,14 @@ createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <RootErrorBoundary>
       <BrowserRouter>
+        <GtmTracker />
         <Suspense fallback={<RouteLoading />}>
           <Routes>
               <Route path="/" element={<Landing />} />
               <Route path="/passes" element={<PassesPage />} />
               <Route path="/pass" element={<Navigate to="/passes" replace />} />
-              <Route path="/events" element={<Navigate to="/events/cultural" replace />} />
+              <Route path="/events" element={<Landing />} />
+              <Route path="/pro-night" element={<Landing />} />
               <Route path="/events/:category" element={<CategoryPage />} />
               <Route path="/events/:category/:eventSlug" element={<CategoryPage />} />
               <Route path="/my-registrations" element={<MyRegistrations />} />

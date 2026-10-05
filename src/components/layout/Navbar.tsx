@@ -13,8 +13,8 @@ const navLinks: NavLinkItem[] = [
   { label: "Home", href: "#home" },
   { label: "Updates", href: "#updates" },
   { label: "About", href: "#about" },
-  { label: "Events", href: "#events" },
-  { label: "Pro Night", href: "#pro-night" },
+  { label: "Events", href: "/events", isRoute: true },
+  { label: "Pro Night", href: "/pro-night", isRoute: true },
   { label: "Passes", href: "/passes", isRoute: true },
   { label: "Sponsors", href: "#sponsors" },
   { label: "FAQ", href: "#faq" },
@@ -77,6 +77,12 @@ export function Navbar() {
 
   const isLinkActive = useCallback(
     (link: NavLinkItem) => {
+      if (link.href === "/events") {
+        return location.pathname === "/events";
+      }
+      if (link.href === "/pro-night") {
+        return location.pathname === "/pro-night";
+      }
       if (link.isRoute) {
         return location.pathname === link.href;
       }
@@ -92,6 +98,43 @@ export function Navbar() {
     (link: NavLinkItem) => {
       setMobileOpen(false);
 
+      if (link.href === "/events") {
+        if (location.pathname === "/events") {
+          document.getElementById("events")?.scrollIntoView({ behavior: "smooth" });
+        } else {
+          navigate("/events");
+          if (["/", "/pro-night"].includes(location.pathname)) {
+            document.getElementById("events")?.scrollIntoView({ behavior: "smooth" });
+          }
+        }
+        return;
+      }
+
+      if (link.href === "/pro-night") {
+        if (location.pathname === "/pro-night") {
+          document.getElementById("pro-night")?.scrollIntoView({ behavior: "smooth" });
+        } else {
+          navigate("/pro-night");
+          if (["/", "/events"].includes(location.pathname)) {
+            document.getElementById("pro-night")?.scrollIntoView({ behavior: "smooth" });
+          }
+        }
+        return;
+      }
+
+      if (link.href === "#home") {
+        if (location.pathname === "/") {
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        } else if (["/events", "/pro-night"].includes(location.pathname)) {
+          navigate("/");
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        } else {
+          navigate("/");
+          setTimeout(() => window.scrollTo({ top: 0, behavior: "instant" }), 50);
+        }
+        return;
+      }
+
       if (link.isRoute || link.href.startsWith("/")) {
         if (location.pathname !== link.href) {
           navigate(link.href);
@@ -100,17 +143,12 @@ export function Navbar() {
         return;
       }
 
-      // If on homepage, smooth-scroll to section
-      if (location.pathname === "/") {
+      // Hash links like #about, #updates, #sponsors, #faq, #contact
+      if (["/", "/events", "/pro-night"].includes(location.pathname)) {
         const el = document.querySelector(link.href);
         if (el) el.scrollIntoView({ behavior: "smooth" });
       } else {
-        // Navigate to homepage, then scroll to section after render
-        navigate("/");
-        setTimeout(() => {
-          const el = document.querySelector(link.href);
-          if (el) el.scrollIntoView({ behavior: "smooth" });
-        }, 100);
+        navigate("/" + link.href);
       }
     },
     [navigate, location.pathname]
@@ -118,13 +156,16 @@ export function Navbar() {
 
   const handleLogoClick = useCallback(() => {
     setMobileOpen(false);
-    if (window.location.pathname === "/") {
+    if (location.pathname === "/") {
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } else if (["/events", "/pro-night"].includes(location.pathname)) {
+      navigate("/");
       window.scrollTo({ top: 0, behavior: "smooth" });
     } else {
       navigate("/");
       setTimeout(() => window.scrollTo({ top: 0, behavior: "instant" }), 50);
     }
-  }, [navigate]);
+  }, [navigate, location.pathname]);
 
   return (
     <>

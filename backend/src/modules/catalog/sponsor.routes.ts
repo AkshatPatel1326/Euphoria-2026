@@ -1,13 +1,13 @@
 import { Router } from "express";
-import { getAllSponsorsHandler } from "./sponsor.controller";
+import { getActiveSponsorsHandler } from "./sponsor.controller";
 
 const router = Router();
 
 /**
  * @route   GET /api/sponsors
- * @desc    Get all festival sponsors (optional ?featured=true)
+ * @desc    Get all active festival sponsors sorted by displayOrder
  * @access  Public
  */
-router.get("/", getAllSponsorsHandler);
+router.get("/", getActiveSponsorsHandler);
 
 export default router;

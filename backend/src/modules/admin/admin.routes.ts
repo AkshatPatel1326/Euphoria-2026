@@ -25,6 +25,13 @@ import {
   getPassHoldersHandler,
   bulkSendPassHoldersQrHandler,
   sendAllEligiblePassHoldersQrHandler,
+  validateSponsoredPassExcelHandler,
+  issueSponsoredPassesHandler,
+  getSponsoredPassesHandler,
+  validateManualPassHandler,
+  issueManualPassHandler,
+  getManualPassesHandler,
+  recoverPassByOrderIdHandler,
 } from "./admin.controller";
 import {
   getAdminAnnouncementsHandler,
@@ -34,6 +41,13 @@ import {
   togglePinAnnouncementHandler,
   deleteAnnouncementHandler,
 } from "../announcements/announcement.controller";
+import {
+  getAllSponsorsAdminHandler,
+  createSponsorAdminHandler,
+  updateSponsorAdminHandler,
+  toggleSponsorActiveAdminHandler,
+  deleteSponsorAdminHandler,
+} from "../catalog/sponsor.controller";
 import { requireAuth, requireRole } from "../../middleware/authMiddleware";
 import { Role } from "../../../generated/prisma/client";
 
@@ -208,6 +222,17 @@ router.post(
 );
 
 /**
+ * @route   GET /api/admin/pass-qr/recover
+ * @desc    Recover and look up existing confirmed pass by Order ID
+ * @access  Admin ONLY
+ */
+router.get(
+  "/pass-qr/recover",
+  requireRole(Role.ADMIN),
+  recoverPassByOrderIdHandler
+);
+
+/**
  * ─────────────────────────────────────────────────────────────
  * FESTIVAL PASS SCANNER & ENTRY VALIDATION (Admin ONLY)
  * ─────────────────────────────────────────────────────────────
@@ -371,6 +396,133 @@ router.get(
   "/pass-entries",
   requireRole(Role.ADMIN),
   getPassEntriesHandler
+);
+
+/**
+ * @route   POST /api/admin/sponsored-passes/validate
+ * @desc    Validate Excel file/rows for sponsored/barter passes
+ * @access  Admin ONLY
+ */
+router.post(
+  "/sponsored-passes/validate",
+  requireRole(Role.ADMIN),
+  validateSponsoredPassExcelHandler
+);
+
+/**
+ * @route   POST /api/admin/sponsored-passes/issue
+ * @desc    Issue confirmed sponsored/barter passes
+ * @access  Admin ONLY
+ */
+router.post(
+  "/sponsored-passes/issue",
+  requireRole(Role.ADMIN),
+  issueSponsoredPassesHandler
+);
+
+/**
+ * @route   GET /api/admin/sponsored-passes
+ * @desc    List all issued sponsored/barter passes
+ * @access  Admin ONLY
+ */
+router.get(
+  "/sponsored-passes",
+  requireRole(Role.ADMIN),
+  getSponsoredPassesHandler
+);
+
+/**
+ * @route   POST /api/admin/manual-passes/validate
+ * @desc    Validate manual individual pass recipient data before issuance
+ * @access  Admin ONLY
+ */
+router.post(
+  "/manual-passes/validate",
+  requireRole(Role.ADMIN),
+  validateManualPassHandler
+);
+
+/**
+ * @route   POST /api/admin/manual-passes/issue
+ * @desc    Issue confirmed manual individual festival pass
+ * @access  Admin ONLY
+ */
+router.post(
+  "/manual-passes/issue",
+  requireRole(Role.ADMIN),
+  issueManualPassHandler
+);
+
+/**
+ * @route   GET /api/admin/manual-passes
+ * @desc    List all issued manual individual festival passes
+ * @access  Admin ONLY
+ */
+router.get(
+  "/manual-passes",
+  requireRole(Role.ADMIN),
+  getManualPassesHandler
+);
+
+/**
+ * ─────────────────────────────────────────────────────────────
+ * SPONSOR MANAGEMENT (ADMIN ONLY)
+ * ─────────────────────────────────────────────────────────────
+ */
+
+/**
+ * @route   GET /api/admin/sponsors
+ * @desc    List all sponsors (active and inactive) with display order
+ * @access  Admin ONLY
+ */
+router.get(
+  "/sponsors",
+  requireRole(Role.ADMIN),
+  getAllSponsorsAdminHandler
+);
+
+/**
+ * @route   POST /api/admin/sponsors
+ * @desc    Create a new sponsor
+ * @access  Admin ONLY
+ */
+router.post(
+  "/sponsors",
+  requireRole(Role.ADMIN),
+  createSponsorAdminHandler
+);
+
+/**
+ * @route   PUT /api/admin/sponsors/:id
+ * @desc    Update an existing sponsor
+ * @access  Admin ONLY
+ */
+router.put(
+  "/sponsors/:id",
+  requireRole(Role.ADMIN),
+  updateSponsorAdminHandler
+);
+
+/**
+ * @route   PATCH /api/admin/sponsors/:id/toggle-active
+ * @desc    Toggle sponsor active/inactive status
+ * @access  Admin ONLY
+ */
+router.patch(
+  "/sponsors/:id/toggle-active",
+  requireRole(Role.ADMIN),
+  toggleSponsorActiveAdminHandler
+);
+
+/**
+ * @route   DELETE /api/admin/sponsors/:id
+ * @desc    Delete a sponsor
+ * @access  Admin ONLY
+ */
+router.delete(
+  "/sponsors/:id",
+  requireRole(Role.ADMIN),
+  deleteSponsorAdminHandler
 );
 
 export default router;

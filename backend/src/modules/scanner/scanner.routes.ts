@@ -5,6 +5,9 @@ import {
   getScannerConfigHandler,
   scanPassEntryHandler,
   getRecentPassEntriesHandler,
+  scannerHeartbeatHandler,
+  scannerLogoutHandler,
+  requireActiveScannerSession,
 } from "./scanner.controller";
 import { scannerLoginHandler } from "../auth/auth.controller";
 import { authLimiter } from "../../middleware/rateLimiter";
@@ -23,6 +26,23 @@ router.post("/login", authLimiter, scannerLoginHandler);
 // ADMIN, PARTICIPANT, and unauthenticated users receive 401 or 403 Forbidden.
 router.use(requireAuth);
 router.use(requireRole(Role.ENTRY_OPERATOR));
+
+/**
+ * @route   POST /api/scanner/logout
+ * @desc    Explicitly release active scanner session on device logout
+ * @access  ENTRY_OPERATOR ONLY
+ */
+router.post("/logout", scannerLogoutHandler);
+
+/**
+ * @route   POST /api/scanner/heartbeat
+ * @desc    Extends active session lease for current device
+ * @access  ENTRY_OPERATOR ONLY
+ */
+router.post("/heartbeat", scannerHeartbeatHandler);
+
+// Enforce active session lease on all operational scanner endpoints:
+router.use(requireActiveScannerSession);
 
 /**
  * @route   GET /api/scanner/config

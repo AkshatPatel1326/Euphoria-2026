@@ -20,7 +20,8 @@ export function SmoothCursor() {
   const cursorX = useMotionValue(-100);
   const cursorY = useMotionValue(-100);
 
-  const springConfig = { damping: 25, stiffness: 400, mass: 0.5 };
+  // Responsive spring physics: minimal mass & high stiffness for instantaneous follow without latency
+  const springConfig = { damping: 35, stiffness: 1000, mass: 0.08 };
   const x = useSpring(cursorX, springConfig);
   const y = useSpring(cursorY, springConfig);
 

@@ -37,8 +37,11 @@ import {
   VolumeX,
   Shield,
   Layers,
+  Wifi,
+  WifiOff,
 } from "lucide-react";
 import { ScannerResultCard } from "@/features/passes/components/ScannerResultCard";
+import { getFestivalPassValidityDays } from "@/config/festivalPassConfig";
 
 interface FestivalDayConfig {
   day: number;
@@ -57,10 +60,12 @@ interface ScannerConfigResponse {
     isDayActive: boolean;
     suggestedGates: string[];
     totalDayEntries: number;
+    scannerId?: string;
     operator?: {
       id: string;
       email: string;
       role: string;
+      scannerId?: string;
     };
   };
 }
@@ -100,17 +105,19 @@ interface PassEntryItem {
   day: number;
   gate?: string | null;
   scannedBy?: string | null;
-  passHolder: {
+  // NOTE: backend getRecentEntries() returns this field as "holder" (flat shape),
+  // not "passHolder" with a nested passPurchase. Keep this aligned with the API.
+  holder: {
+    id?: string;
     fullName: string;
     ticketNumber?: string | null;
-    passPurchase: {
-      passNumber: string;
-    };
+    holderIndex?: number;
+    passNumber: string;
   };
 }
 
 export default function VolunteerScannerPage() {
-  const { user, isAuthenticated, isLoading: authLoading, logout } = useAuth();
+  const { user, isAuthenticated, isLoading: authLoading, logout } = useAuth("scanner");
   const navigate = useNavigate();
 
   // Scanner Configuration & Day/Gate selection
@@ -138,6 +145,14 @@ export default function VolunteerScannerPage() {
   const [recentEntries, setRecentEntries] = useState<PassEntryItem[]>([]);
   const [isLoadingEntries, setIsLoadingEntries] = useState<boolean>(false);
 
+  // Network & Reconnection state (Fix #1)
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== "undefined" && typeof navigator.onLine === "boolean"
+      ? navigator.onLine
+      : true
+  );
+  const [isReconnecting, setIsReconnecting] = useState<boolean>(false);
+
   // Refs for video & canvas
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -145,9 +160,36 @@ export default function VolunteerScannerPage() {
   const scanIntervalRef = useRef<number | null>(null);
   const lastProcessedTokenRef = useRef<string | null>(null);
   const throttleTimerRef = useRef<number | null>(null);
+  const isResultActiveRef = useRef<boolean>(false);
+  // Tracks whether the operator has manually chosen a day.
+  // fetchConfig must NEVER overwrite a deliberate user selection.
+  const hasUserSelectedDayRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    isResultActiveRef.current = Boolean(lastResult || isValidating);
+  }, [lastResult, isValidating]);
+
+  const handleResetResult = useCallback(() => {
+    setLastResult(null);
+    isResultActiveRef.current = false;
+    lastProcessedTokenRef.current = null;
+  }, []);
+
+  // Always keep refs up to date with the latest selectedDay and activeGate
+  // so long-lived asynchronous camera scanning intervals never read stale closure state.
+  const selectedDayRef = useRef<number>(selectedDay);
+  useEffect(() => {
+    selectedDayRef.current = selectedDay;
+  }, [selectedDay]);
 
   const activeGate = isCustomGateMode && customGate.trim() ? customGate.trim() : selectedGate;
+  const activeGateRef = useRef<string>(activeGate);
+  useEffect(() => {
+    activeGateRef.current = activeGate;
+  }, [activeGate]);
+
   const isOperatorAuthorized = user?.role === "ENTRY_OPERATOR";
+  const scannerId = user?.scannerId || user?.name || config?.scannerId || "SCANNER";
 
   // ADMIN credentials must NEVER gain access to Scanner/Entry Portal
   if (user?.role === "ADMIN" || user?.role === "ORGANIZER") {
@@ -193,28 +235,38 @@ export default function VolunteerScannerPage() {
     }
   }, [soundEnabled]);
 
-  // Load scanner config
+  // Load scanner config — only runs on initial mount / auth change.
+  // IMPORTANT: setSelectedDay is only called when the operator has NOT yet made
+  // a manual day selection. This prevents the API response from overwriting the
+  // operator's deliberately chosen day (e.g. clicking 30 OCT after init).
   const fetchConfig = useCallback(async () => {
     try {
       const res = await apiGet<ScannerConfigResponse>("/scanner/config");
       setConfig(res.data);
-      if (res.data.currentDay && res.data.isDayActive) {
-        setSelectedDay(res.data.currentDay);
-      } else if (res.data.activeDays.length > 0) {
-        setSelectedDay(res.data.activeDays[0].day);
+      // Only apply the default day from the API on the very first load.
+      // Once the operator has manually selected a day, we must never reset it.
+      if (!hasUserSelectedDayRef.current) {
+        if (res.data.currentDay && res.data.isDayActive) {
+          selectedDayRef.current = res.data.currentDay;
+          setSelectedDay(res.data.currentDay);
+        } else if (res.data.activeDays.length > 0) {
+          selectedDayRef.current = res.data.activeDays[0].day;
+          setSelectedDay(res.data.activeDays[0].day);
+        }
       }
     } catch (err: any) {
       toast.error(err.message || "Failed to load scanner configuration");
     }
-  }, []);
+  }, []); // No deps — intentionally stable; must not re-run due to selectedDay changes.
 
-  // Fetch recent gate entries
+  // Fetch recent gate entries — re-runs whenever the operator changes the selected day.
   const fetchRecentEntries = useCallback(async () => {
-    if (!selectedDay) return;
+    const currentDay = selectedDayRef.current || selectedDay;
+    if (!currentDay) return;
     setIsLoadingEntries(true);
     try {
       const res = await apiGet<{ status: string; data: { entries: PassEntryItem[] } }>(
-        `/scanner/recent-entries?day=${selectedDay}&limit=20`
+        `/scanner/recent-entries?day=${currentDay}&limit=20`
       );
       setRecentEntries(res.data.entries || []);
     } catch {
@@ -224,12 +276,52 @@ export default function VolunteerScannerPage() {
     }
   }, [selectedDay]);
 
+  // Effect 1: Load config once on mount / when auth state changes.
+  // Deliberately does NOT include fetchRecentEntries — keeping these two effects
+  // independent prevents selectedDay churn from re-triggering fetchConfig.
   useEffect(() => {
     if (isAuthenticated && isOperatorAuthorized) {
       fetchConfig();
+    }
+  }, [isAuthenticated, isOperatorAuthorized, fetchConfig]);
+
+  // Effect 2: Refresh the recent entries feed whenever the selected day changes.
+  useEffect(() => {
+    if (isAuthenticated && isOperatorAuthorized) {
       fetchRecentEntries();
     }
-  }, [isAuthenticated, isOperatorAuthorized, fetchConfig, fetchRecentEntries]);
+  }, [isAuthenticated, isOperatorAuthorized, fetchRecentEntries]);
+
+  const getDayDisplayName = useCallback(
+    (dayNum: number): string => {
+      const found = config?.festivalDays?.find((d) => d.day === dayNum);
+      if (found) return found.name;
+      const validity = getFestivalPassValidityDays().find((d) => d.day === dayNum);
+      return validity?.name || `Day ${dayNum}`;
+    },
+    [config]
+  );
+
+  // Network online/offline event listeners (Fix #1: Scanner Reconnection)
+  useEffect(() => {
+    const handleOnline = () => {
+      setIsOnline(true);
+      setIsReconnecting(false);
+      fetchRecentEntries();
+    };
+    const handleOffline = () => {
+      setIsOnline(false);
+      setIsReconnecting(true);
+    };
+
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, [fetchRecentEntries]);
 
   // Process a QR code or manual Ticket validation
   const handleValidatePass = useCallback(
@@ -247,17 +339,24 @@ export default function VolunteerScannerPage() {
 
       setIsValidating(true);
 
+      const targetDay = selectedDayRef.current || selectedDay;
+      const targetGate = activeGateRef.current || activeGate;
+
       try {
         const res = await apiPost<{ status: string; data: ScanResult }>("/scanner/scan", {
           tokenOrTicket: tokenOrTicket.trim(),
-          day: selectedDay,
-          gate: activeGate,
+          day: targetDay,
+          gate: targetGate,
         });
+
+        // Connection confirmed healthy
+        setIsOnline(true);
+        setIsReconnecting(false);
 
         const scanData = res.data;
         setLastResult(scanData);
 
-        const dateLabel = selectedDay === 1 ? "28 OCT 2026" : selectedDay === 2 ? "29 OCT 2026" : "30 OCT 2026";
+        const dateLabel = getDayDisplayName(targetDay);
         if (scanData.status === "VALID") {
           playSound("success");
           toast.success(`ENTRY ALLOWED — ${dateLabel}`);
@@ -272,20 +371,38 @@ export default function VolunteerScannerPage() {
       } catch (err: any) {
         playSound("error");
         const errMsg = err.message || "Validation failed";
+        const isNetworkErr =
+          (typeof navigator !== "undefined" && !navigator.onLine) ||
+          errMsg.includes("Failed to fetch") ||
+          errMsg.includes("NetworkError") ||
+          errMsg.includes("network") ||
+          errMsg.includes("offline");
+
+        if (isNetworkErr) {
+          setIsOnline(false);
+          setIsReconnecting(true);
+        }
+
         setLastResult({
           status: "INVALID",
-          message: errMsg,
+          message: isNetworkErr ? "Connection lost. Reconnecting to gate..." : errMsg,
           entryAllowed: false,
-          day: selectedDay,
-          gate: activeGate,
+          day: targetDay,
+          gate: targetGate,
         });
-        toast.error(errMsg);
+        toast.error(isNetworkErr ? "Connection lost. Reconnecting to gate..." : errMsg);
       } finally {
         setIsValidating(false);
       }
     },
-    [isValidating, selectedDay, activeGate, playSound, fetchRecentEntries]
+    [isValidating, selectedDay, activeGate, playSound, fetchRecentEntries, getDayDisplayName]
   );
+
+  // Keep a stable ref to handleValidatePass so long-running camera intervals always invoke the latest function
+  const handleValidatePassRef = useRef(handleValidatePass);
+  useEffect(() => {
+    handleValidatePassRef.current = handleValidatePass;
+  }, [handleValidatePass]);
 
   // Manual fallback submission
   const handleManualSubmit = async (e: React.FormEvent) => {
@@ -343,7 +460,12 @@ export default function VolunteerScannerPage() {
         const ctx = canvas.getContext("2d", { willReadFrequently: true });
 
         scanIntervalRef.current = window.setInterval(() => {
-          if (!videoRef.current || videoRef.current.readyState !== videoRef.current.HAVE_ENOUGH_DATA || !ctx) {
+          if (
+            isResultActiveRef.current ||
+            !videoRef.current ||
+            videoRef.current.readyState !== videoRef.current.HAVE_ENOUGH_DATA ||
+            !ctx
+          ) {
             return;
           }
 
@@ -357,7 +479,7 @@ export default function VolunteerScannerPage() {
           });
 
           if (qrCode && qrCode.data) {
-            handleValidatePass(qrCode.data, "camera");
+            handleValidatePassRef.current(qrCode.data, "camera");
           }
         }, 150);
       }
@@ -366,7 +488,7 @@ export default function VolunteerScannerPage() {
       setCameraError(err.message || "Could not access camera. Please allow camera permissions or use manual fallback.");
       setIsScanning(false);
     }
-  }, [facingMode, stopCamera, handleValidatePass]);
+  }, [facingMode, stopCamera]);
 
   useEffect(() => {
     return () => {
@@ -374,6 +496,49 @@ export default function VolunteerScannerPage() {
       if (throttleTimerRef.current) clearTimeout(throttleTimerRef.current);
     };
   }, [stopCamera]);
+
+  // Explicit logout releasing active scanner lease immediately
+  const handleLogout = useCallback(async () => {
+    stopCamera();
+    try {
+      await apiPost("/scanner/logout");
+    } catch {
+      // Ignore network errors on logout
+    }
+    logout();
+    navigate("/entry/login");
+  }, [stopCamera, logout, navigate]);
+
+  // Periodic heartbeat (every 30s) to keep active session lease valid
+  useEffect(() => {
+    if (!isAuthenticated || !isOperatorAuthorized) return;
+
+    const interval = window.setInterval(async () => {
+      try {
+        await apiPost<{ status: string }>("/scanner/heartbeat");
+        setIsOnline(true);
+        setIsReconnecting(false);
+      } catch (err: any) {
+        const msg = err?.message || "";
+        if (msg.includes("expired") || msg.includes("another device")) {
+          toast.error("Your scanner session has expired or is active on another device.");
+          stopCamera();
+          logout();
+          navigate("/entry/login");
+        } else if (
+          (typeof navigator !== "undefined" && !navigator.onLine) ||
+          msg.includes("Failed to fetch") ||
+          msg.includes("NetworkError") ||
+          msg.includes("network")
+        ) {
+          setIsOnline(false);
+          setIsReconnecting(true);
+        }
+      }
+    }, 30000);
+
+    return () => clearInterval(interval);
+  }, [isAuthenticated, isOperatorAuthorized, stopCamera, logout, navigate]);
 
   // Auth Loading
   if (authLoading) {
@@ -445,21 +610,27 @@ export default function VolunteerScannerPage() {
             <div>
               <div className="flex items-center gap-2">
                 <span className="text-sm font-bold tracking-tight text-white">EUPHORIA 2026</span>
-                <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
-                  Gate Scanner
+                <span className="text-[10px] uppercase font-mono font-extrabold tracking-wider px-2.5 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/30">
+                  {scannerId}
                 </span>
+                {(!isOnline || isReconnecting) && (
+                  <Badge variant="outline" className="text-[10px] bg-amber-500/20 text-amber-300 border-amber-500/40 animate-pulse">
+                    <WifiOff className="size-2.5 mr-1" />
+                    Reconnecting
+                  </Badge>
+                )}
               </div>
-              <p className="text-xs text-white/50 hidden sm:block">Volunteer Entry Validation System</p>
+              <p className="text-xs text-white/50 hidden sm:block">Volunteer Entry Validation System · {activeGate}</p>
             </div>
           </div>
 
           <div className="flex items-center gap-3">
             <div className="hidden sm:flex items-center gap-2 text-right">
               <div>
-                <p className="text-xs font-semibold text-white/90">{user?.name || user?.email}</p>
+                <p className="text-xs font-semibold text-white/90 font-mono">{scannerId}</p>
                 <p className="text-[10px] text-cyan-400 flex items-center justify-end gap-1">
                   <Shield className="size-3" />
-                  Entry Operator
+                  Active Station ({selectedGate})
                 </p>
               </div>
             </div>
@@ -467,11 +638,7 @@ export default function VolunteerScannerPage() {
             <Button
               variant="outline"
               size="sm"
-              onClick={() => {
-                stopCamera();
-                logout();
-                navigate("/entry/login");
-              }}
+              onClick={handleLogout}
               className="cursor-pointer border-white/10 hover:bg-white/[0.08] text-white text-xs h-8 gap-1.5"
             >
               <LogOut className="size-3.5" />
@@ -483,147 +650,28 @@ export default function VolunteerScannerPage() {
 
       {/* Main Content Area */}
       <main className="flex-1 max-w-6xl w-full mx-auto p-4 sm:p-6 space-y-6">
-        {/* Gate & Day Quick Controls Bar */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 p-4 rounded-2xl bg-[#16112c] border border-white/[0.08] shadow-xl">
-          {/* Day Selector */}
-          <div>
-            <label className="text-[11px] font-bold uppercase tracking-wider text-white/50 block mb-1.5 flex items-center gap-1.5">
-              <Calendar className="size-3.5 text-cyan-400" />
-              Festival Day
-            </label>
-            <div className="grid grid-cols-3 gap-1.5">
-              <button
-                type="button"
-                onClick={() => setSelectedDay(1)}
-                className={`py-1.5 px-2 rounded-lg text-xs font-medium border transition-all flex flex-col items-center justify-center cursor-pointer ${
-                  selectedDay === 1
-                    ? "bg-cyan-500/20 border-cyan-400 text-cyan-200 shadow-sm shadow-cyan-500/20"
-                    : "bg-white/[0.04] border-white/[0.08] text-white/70 hover:bg-white/[0.08]"
-                }`}
-              >
-                <span>28 OCT 2026</span>
-                <span className="text-[9px] text-emerald-400 font-bold uppercase">Active</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSelectedDay(2)}
-                className={`py-1.5 px-2 rounded-lg text-xs font-medium border transition-all flex flex-col items-center justify-center cursor-pointer ${
-                  selectedDay === 2
-                    ? "bg-cyan-500/20 border-cyan-400 text-cyan-200 shadow-sm shadow-cyan-500/20"
-                    : "bg-white/[0.04] border-white/[0.08] text-white/70 hover:bg-white/[0.08]"
-                }`}
-              >
-                <span>29 OCT 2026</span>
-                <span className="text-[9px] text-emerald-400 font-bold uppercase">Active</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSelectedDay(3)}
-                className={`py-1.5 px-2 rounded-lg text-xs font-medium border transition-all flex flex-col items-center justify-center cursor-pointer ${
-                  selectedDay === 3
-                    ? "bg-cyan-500/20 border-cyan-400 text-cyan-200 shadow-sm shadow-cyan-500/20"
-                    : "bg-white/[0.04] border-white/[0.08] text-white/70 hover:bg-white/[0.08]"
-                }`}
-              >
-                <span>30 OCT 2026</span>
-                <span className="text-[9px] text-emerald-400 font-bold uppercase">Active</span>
-              </button>
+        {/* Network Reconnection UX Banner (Fix #1) */}
+        {(!isOnline || isReconnecting) && (
+          <div className="bg-amber-500/15 border border-amber-500/30 text-amber-200 px-4 py-3 rounded-2xl flex items-center justify-between text-xs shadow-lg backdrop-blur-md animate-pulse">
+            <div className="flex items-center gap-3">
+              <div className="p-2 rounded-xl bg-amber-500/20 text-amber-400 shrink-0">
+                <WifiOff className="size-4" />
+              </div>
+              <div>
+                <span className="font-semibold text-white text-sm">Connection lost. Reconnecting to gate...</span>
+                <p className="text-[11px] text-amber-300/80 mt-0.5">
+                  Reconnecting to gate... Entry scans will automatically resume once the network connection is restored.
+                </p>
+              </div>
+            </div>
+            <div className="hidden sm:flex items-center gap-1.5 text-[11px] font-mono font-medium text-amber-300 bg-amber-500/10 px-3 py-1.5 rounded-xl border border-amber-500/20 shrink-0">
+              <RefreshCw className="size-3.5 animate-spin text-amber-400" />
+              <span>Reconnecting</span>
             </div>
           </div>
+        )}
 
-          {/* Gate Selector */}
-          <div>
-            <label className="text-[11px] font-bold uppercase tracking-wider text-white/50 block mb-1.5 flex items-center gap-1.5">
-              <DoorOpen className="size-3.5 text-cyan-400" />
-              Scanner Gate Station
-            </label>
-            {!isCustomGateMode ? (
-              <div className="flex gap-1.5">
-                <Select value={selectedGate} onValueChange={setSelectedGate}>
-                  <SelectTrigger className="w-full bg-[#1b1536] border-white/10 text-white text-xs h-9">
-                    <SelectValue placeholder="Select Gate" />
-                  </SelectTrigger>
-                  <SelectContent className="bg-[#1b1536] border-white/10 text-white">
-                    <SelectItem value="Gate 1">Gate 1</SelectItem>
-                    <SelectItem value="Gate 2">Gate 2</SelectItem>
-                    <SelectItem value="Gate 3">Gate 3</SelectItem>
-                    <SelectItem value="Gate 4">Gate 4</SelectItem>
-                  </SelectContent>
-                </Select>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setIsCustomGateMode(true)}
-                  className="cursor-pointer text-xs border-white/10 text-white/70 hover:text-white hover:bg-white/10 px-2.5 h-9"
-                  title="Enter custom gate name"
-                >
-                  Custom
-                </Button>
-              </div>
-            ) : (
-              <div className="flex gap-1.5">
-                <Input
-                  value={customGate}
-                  onChange={(e) => setCustomGate(e.target.value)}
-                  placeholder="e.g. VIP Gate 4"
-                  className="bg-[#1b1536] border-white/10 text-white text-xs h-9"
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setIsCustomGateMode(false)}
-                  className="cursor-pointer text-xs border-white/10 text-white/70 hover:text-white px-2.5 h-9"
-                >
-                  List
-                </Button>
-              </div>
-            )}
-          </div>
-
-          {/* Audio & Status Badges */}
-          <div className="flex flex-col justify-between sm:col-span-2 md:col-span-1">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-white/50 block mb-1.5">
-              Station Controls
-            </span>
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => setSoundEnabled(!soundEnabled)}
-                className={`flex-1 text-xs h-9 cursor-pointer border ${
-                  soundEnabled
-                    ? "bg-cyan-500/10 border-cyan-500/30 text-cyan-300"
-                    : "bg-white/[0.04] border-white/[0.08] text-white/50"
-                }`}
-              >
-                {soundEnabled ? <Volume2 className="size-3.5 mr-1.5 text-cyan-400" /> : <VolumeX className="size-3.5 mr-1.5" />}
-                {soundEnabled ? "Sound ON" : "Muted"}
-              </Button>
-
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  stopCamera();
-                  setFacingMode((prev) => (prev === "environment" ? "user" : "environment"));
-                  setTimeout(() => startCamera(), 100);
-                }}
-                disabled={!isScanning}
-                className="flex-1 text-xs h-9 cursor-pointer border-white/10 hover:bg-white/[0.08] text-white/80"
-              >
-                Flip Cam
-              </Button>
-            </div>
-          </div>
-        </div>
-
-        {/* Viewfinder + Manual Lookup Grid */}
+        {/* Viewfinder + Manual Lookup Grid (Scanner FIRST) */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           {/* Left Column: Viewfinder & Validation Status Card */}
           <div className="lg:col-span-7 space-y-6">
@@ -636,7 +684,7 @@ export default function VolunteerScannerPage() {
                     Live Gate Scanner
                   </CardTitle>
                   <CardDescription className="text-xs text-white/50">
-                    Station: <span className="text-cyan-300 font-semibold">{activeGate}</span> · {selectedDay === 1 ? "28 OCT 2026" : selectedDay === 2 ? "29 OCT 2026" : "30 OCT 2026"}
+                    Station: <span className="text-cyan-300 font-semibold">{activeGate}</span> · {getDayDisplayName(selectedDay)}
                   </CardDescription>
                 </div>
 
@@ -728,15 +776,14 @@ export default function VolunteerScannerPage() {
               </CardContent>
             </Card>
 
-            {/* Refined High-Visibility Validation Result Card */}
+            {/* Large Color-Coded Validation Result Screen (Feature #2) */}
             {lastResult && (
               <ScannerResultCard
                 result={lastResult}
-                onReset={() => {
-                  setLastResult(null);
-                  lastProcessedTokenRef.current = null;
-                }}
+                onReset={handleResetResult}
                 activeGate={activeGate}
+                isOverlay={true}
+                autoResetDelay={4000}
               />
             )}
           </div>
@@ -787,7 +834,7 @@ export default function VolunteerScannerPage() {
                 <div>
                   <CardTitle className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-2">
                     <Layers className="size-3.5 text-cyan-400" />
-                    Recent Gate Entries ({selectedDay === 1 ? "28 OCT 2026" : selectedDay === 2 ? "29 OCT 2026" : "30 OCT 2026"})
+                    Recent Gate Entries ({getDayDisplayName(selectedDay)})
                   </CardTitle>
                 </div>
                 <Button
@@ -805,15 +852,15 @@ export default function VolunteerScannerPage() {
               <CardContent className="p-0 max-h-[300px] overflow-y-auto divide-y divide-white/[0.05]">
                 {recentEntries.length === 0 ? (
                   <div className="py-8 text-center text-xs text-white/40">
-                    No entries recorded for {selectedDay === 1 ? "28 OCT 2026" : selectedDay === 2 ? "29 OCT 2026" : "30 OCT 2026"} yet.
+                    No entries recorded for {getDayDisplayName(selectedDay)} yet.
                   </div>
                 ) : (
                   recentEntries.map((item) => (
                     <div key={item.id} className="p-3 hover:bg-white/[0.02] flex items-center justify-between text-xs">
                       <div className="space-y-0.5">
-                        <p className="font-semibold text-white/90">{item.passHolder.fullName}</p>
+                        <p className="font-semibold text-white/90">{item.holder?.fullName ?? "Unknown Attendee"}</p>
                         <p className="text-[10px] text-cyan-300 font-mono">
-                          {item.passHolder.ticketNumber || item.passHolder.passPurchase.passNumber}
+                          {item.holder?.ticketNumber || item.holder?.passNumber || "N/A"}
                         </p>
                       </div>
                       <div className="text-right space-y-0.5">
@@ -829,6 +876,139 @@ export default function VolunteerScannerPage() {
                 )}
               </CardContent>
             </Card>
+          </div>
+        </div>
+
+        {/* Gate & Day Settings Bar */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 p-4 rounded-2xl bg-[#16112c] border border-white/[0.08] shadow-xl">
+          {/* Day Selector (Festival Day) */}
+          <div>
+            <label className="text-[11px] font-bold uppercase tracking-wider text-white/50 block mb-1.5 flex items-center gap-1.5">
+              <Calendar className="size-3.5 text-cyan-400" />
+              Festival Day
+            </label>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(config?.festivalDays || [
+                { day: 1, name: "28 OCT 2026", isActive: false },
+                { day: 2, name: "29 OCT 2026", isActive: true },
+                { day: 3, name: "30 OCT 2026", isActive: true },
+              ]).map((d) => (
+                <button
+                  key={d.day}
+                  type="button"
+                  onClick={() => {
+                    // Mark that the operator has deliberately chosen a day so
+                    // fetchConfig will never override this selection again.
+                    hasUserSelectedDayRef.current = true;
+                    selectedDayRef.current = d.day;
+                    setSelectedDay(d.day);
+                  }}
+                  className={`py-1.5 px-2 rounded-lg text-xs font-medium border transition-all flex flex-col items-center justify-center cursor-pointer ${
+                    selectedDay === d.day
+                      ? "bg-cyan-500/20 border-cyan-400 text-cyan-200 shadow-sm shadow-cyan-500/20"
+                      : "bg-white/[0.04] border-white/[0.08] text-white/70 hover:bg-white/[0.08]"
+                  }`}
+                >
+                  <span>{d.name}</span>
+                  <span
+                    className={`text-[9px] font-bold uppercase ${
+                      d.isActive ? "text-emerald-400" : "text-amber-400/90"
+                    }`}
+                  >
+                    {d.isActive ? "Active" : "Inactive"}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Gate Selector (Scanner Gate Station) */}
+          <div>
+            <label className="text-[11px] font-bold uppercase tracking-wider text-white/50 block mb-1.5 flex items-center gap-1.5">
+              <DoorOpen className="size-3.5 text-cyan-400" />
+              Scanner Gate Station
+            </label>
+            {!isCustomGateMode ? (
+              <div className="flex gap-1.5">
+                <Select value={selectedGate} onValueChange={setSelectedGate}>
+                  <SelectTrigger className="w-full bg-[#1b1536] border-white/10 text-white text-xs h-9">
+                    <SelectValue placeholder="Select Gate" />
+                  </SelectTrigger>
+                  <SelectContent className="bg-[#1b1536] border-white/10 text-white">
+                    <SelectItem value="Gate 1">Gate 1</SelectItem>
+                    <SelectItem value="Gate 2">Gate 2</SelectItem>
+                    <SelectItem value="Gate 3">Gate 3</SelectItem>
+                    <SelectItem value="Gate 4">Gate 4</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setIsCustomGateMode(true)}
+                  className="cursor-pointer text-xs border-white/10 text-white/70 hover:text-white hover:bg-white/10 px-2.5 h-9"
+                  title="Enter custom gate name"
+                >
+                  Custom
+                </Button>
+              </div>
+            ) : (
+              <div className="flex gap-1.5">
+                <Input
+                  value={customGate}
+                  onChange={(e) => setCustomGate(e.target.value)}
+                  placeholder="e.g. VIP Gate 4"
+                  className="bg-[#1b1536] border-white/10 text-white text-xs h-9"
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setIsCustomGateMode(false)}
+                  className="cursor-pointer text-xs border-white/10 text-white/70 hover:text-white px-2.5 h-9"
+                >
+                  List
+                </Button>
+              </div>
+            )}
+          </div>
+
+          {/* Audio & Status Badges (Station Controls) */}
+          <div className="flex flex-col justify-between sm:col-span-2 md:col-span-1">
+            <span className="text-[11px] font-bold uppercase tracking-wider text-white/50 block mb-1.5">
+              Station Controls
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => setSoundEnabled(!soundEnabled)}
+                className={`flex-1 text-xs h-9 cursor-pointer border ${
+                  soundEnabled
+                    ? "bg-cyan-500/10 border-cyan-500/30 text-cyan-300"
+                    : "bg-white/[0.04] border-white/[0.08] text-white/50"
+                }`}
+              >
+                {soundEnabled ? <Volume2 className="size-3.5 mr-1.5 text-cyan-400" /> : <VolumeX className="size-3.5 mr-1.5" />}
+                {soundEnabled ? "Sound ON" : "Muted"}
+              </Button>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  stopCamera();
+                  setFacingMode((prev) => (prev === "environment" ? "user" : "environment"));
+                  setTimeout(() => startCamera(), 100);
+                }}
+                disabled={!isScanning}
+                className="flex-1 text-xs h-9 cursor-pointer border-white/10 hover:bg-white/[0.08] text-white/80"
+              >
+                Flip Cam
+              </Button>
+            </div>
           </div>
         </div>
       </main>

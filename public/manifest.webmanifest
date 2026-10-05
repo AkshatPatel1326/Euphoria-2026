@@ -1,15 +1,23 @@
 {
   "name": "SAGE Euphoria 2026",
-  "short_name": "Euphoria",
-  "description": "SAGE Euphoria 2026 application",
+  "short_name": "Euphoria 2026",
+  "description": "SAGE Euphoria 2026 — SAGE University's flagship annual festival of culture, innovation, and sport.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#000000",
+  "orientation": "portrait-primary",
+  "background_color": "#0a0612",
+  "theme_color": "#0a0612",
   "icons": [
     {
       "src": "/assets/Sage_euphoria_logp.png",
-      "sizes": "any",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/Sage_euphoria_logp.png",
+      "sizes": "512x512",
       "type": "image/png",
       "purpose": "any maskable"
     }

@@ -109,6 +109,7 @@ model User {
   teamMemberships TeamMember[]
   passPurchases   PassPurchase[]
   announcements   Announcement[]
+  scannerSession  ScannerSession?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -471,6 +472,7 @@ model PassPurchase {
   confirmationEmailSentAt DateTime?
 
   status  RegistrationStatus @default(PENDING)
+  orderSource String         @default("REGULAR")
   payment Payment?
 
   // Festival Pass coupon usage tracking (e.g. Standup Comedy discount)
@@ -484,6 +486,7 @@ model PassPurchase {
   @@index([passId])
   @@index([passNumber])
   @@index([status])
+  @@index([orderSource])
   @@index([email])
 }
 
@@ -533,6 +536,28 @@ model PassEntry {
 }
 
 // ─────────────────────────────────────────────────────────────
+// SCANNER GATE SESSIONS (Feature #3: Multiple Independent Scanner IDs)
+// ─────────────────────────────────────────────────────────────
+
+model ScannerSession {
+  id            String    @id @default(cuid())
+  userId        String    @unique
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  scannerId     String    @unique // e.g. "SCANNER-01", "SCANNER-02"
+  sessionToken  String
+  isActive      Boolean   @default(true)
+  lastHeartbeat DateTime  @default(now())
+  expiresAt     DateTime  @default(now())
+
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([scannerId])
+  @@index([expiresAt])
+  @@index([isActive])
+}
+
+// ─────────────────────────────────────────────────────────────
 // EMAIL VERIFICATION OTP
 // ─────────────────────────────────────────────────────────────
 
@@ -575,17 +600,22 @@ model ContactMessage {
 // ─────────────────────────────────────────────────────────────
 
 model Sponsor {
-  id         String  @id @default(cuid())
-  name       String // e.g. "Radio SAGE", "Title Sponsor"
-  logoUrl    String
-  tier       String? // e.g. "Flagship", "Media Partner", "Associate"
-  websiteUrl String?
-  order      Int     @default(0)
-  isFeatured Boolean @default(false)
+  id           String   @id @default(cuid())
+  name         String   // e.g. "Programmers Point", "Radio SAGE"
+  logoUrl      String   // Persistent image URL or base64 data URL
+  tier         String?  // e.g. "Title Sponsor", "Gold Sponsor", "Associate Partner"
+  category     String?  // e.g. "Technology Partner", "Media Partner", "Hospitality Partner"
+  websiteUrl   String?
+  displayOrder Int      @default(0)
+  order        Int      @default(0) // Preserved for backwards compatibility
+  isActive     Boolean  @default(true)
+  isFeatured   Boolean  @default(false)
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
+  @@index([isActive])
+  @@index([displayOrder])
   @@index([isFeatured])
   @@index([order])
 }

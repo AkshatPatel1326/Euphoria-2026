@@ -1,7 +1,8 @@
-import type { Response } from "express";
+import type { Response, NextFunction } from "express";
 import type { AuthenticatedRequest } from "../../types";
 import { PassEntryService } from "../passes/pass-entry.service";
 import { prisma } from "../../lib/prisma";
+import { ScannerSessionService } from "./scanner-session.service";
 
 /**
  * GET /api/scanner/config
@@ -14,15 +15,19 @@ export const getScannerConfigHandler = async (
 ): Promise<void> => {
   try {
     const config = await PassEntryService.getScannerConfig();
+    const effectiveScannerId = req.scannerId || req.user?.scannerId || "SCANNER-01";
+
     res.status(200).json({
       status: "success",
       data: {
         ...config,
+        scannerId: effectiveScannerId,
         operator: req.user
           ? {
               id: req.user.id,
               email: req.user.email,
               role: req.user.role,
+              scannerId: effectiveScannerId,
             }
           : null,
       },
@@ -55,21 +60,13 @@ export const scanPassEntryHandler = async (
       return;
     }
 
-    // Look up current operator name from DB or JWT
-    let operatorName = req.user?.email || "Scanner Operator";
-    if (req.user?.id) {
-      const userRecord = await prisma.user.findUnique({
-        where: { id: req.user.id },
-        select: { name: true, email: true },
-      });
-      if (userRecord?.name) {
-        operatorName = userRecord.name;
-      }
-    }
+    // Determine authoritative scanner identity (e.g. "SCANNER-01", "SCANNER-02")
+    const effectiveScannerId =
+      req.scannerId || req.user?.scannerId || "SCANNER";
 
     const scannerUser = {
-      id: req.user?.id || "unknown",
-      name: operatorName,
+      id: effectiveScannerId, // Recorded in PassEntry.scannerId
+      name: effectiveScannerId, // Recorded in PassEntry.scannedBy
       email: req.user?.email || "unknown@euphoria.test",
       role: req.user?.role || "ENTRY_OPERATOR",
     };
@@ -95,6 +92,116 @@ export const scanPassEntryHandler = async (
     res.status(500).json({
       status: "error",
       message: err.message || "Failed to validate pass entry",
+    });
+  }
+};
+
+/**
+ * POST /api/scanner/heartbeat
+ * Periodic heartbeat to renew the active scanner lease on this device.
+ */
+export const scannerHeartbeatHandler = async (
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> => {
+  try {
+    if (!req.user?.id || !req.user?.sessionToken) {
+      res.status(401).json({
+        status: "fail",
+        message: "Active scanner session required",
+      });
+      return;
+    }
+
+    const result = await ScannerSessionService.heartbeatScannerSession(
+      req.user.id,
+      req.user.sessionToken
+    );
+
+    res.status(200).json({
+      status: "success",
+      data: result,
+    });
+  } catch (err: any) {
+    const statusCode = err.statusCode || 401;
+    res.status(statusCode).json({
+      status: "fail",
+      message: err.message || "Scanner session has expired or is active on another device.",
+    });
+  }
+};
+
+/**
+ * POST /api/scanner/logout
+ * Explicit logout releasing the active session lease immediately.
+ */
+export const scannerLogoutHandler = async (
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> => {
+  try {
+    if (req.user?.id) {
+      await ScannerSessionService.releaseScannerSession(
+        req.user.id,
+        req.user.sessionToken
+      );
+    }
+
+    res.status(200).json({
+      status: "success",
+      message: "Scanner session released successfully",
+    });
+  } catch (err: any) {
+    res.status(500).json({
+      status: "error",
+      message: err.message || "Failed to release scanner session",
+    });
+  }
+};
+
+/**
+ * Middleware ensuring current caller holds an active, unexpired session lease.
+ */
+export const requireActiveScannerSession = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user?.id) {
+      res.status(401).json({
+        status: "fail",
+        message: "Authentication required",
+      });
+      return;
+    }
+
+    // If caller has a sessionToken, validate lease against database
+    if (req.user.sessionToken) {
+      const { isValid, scannerId } =
+        await ScannerSessionService.validateActiveSession(
+          req.user.id,
+          req.user.sessionToken
+        );
+
+      if (!isValid) {
+        res.status(401).json({
+          status: "fail",
+          message: "Scanner session has expired or is active on another device.",
+        });
+        return;
+      }
+
+      req.scannerId = scannerId;
+    } else if (req.user.scannerId) {
+      req.scannerId = req.user.scannerId;
+    }
+
+    next();
+  } catch (err: any) {
+    res.status(500).json({
+      status: "error",
+      message: err.message || "Failed to validate scanner session",
     });
   }
 };
