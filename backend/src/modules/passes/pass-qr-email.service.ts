@@ -159,9 +159,10 @@ export class PassQrEmailService {
     }
 
     const isResend = Boolean(options?.isResend);
+    const orderIdentifier = holder.passPurchase.passNumber || holder.ticketNumber || holder.id;
     const subject = isResend
-      ? `Euphoria 2026 — [Resend] Your Festival Pass Entry QR (${holder.ticketNumber})`
-      : `Euphoria 2026 — Your Festival Pass Entry QR (${holder.ticketNumber})`;
+      ? `Euphoria 2026 — [Resend] Your Festival Pass Entry QR (${orderIdentifier})`
+      : `Euphoria 2026 — Your Festival Pass Entry QR (${orderIdentifier})`;
 
     // Check server-side safety switch:
     const deliveryEnabled = isQrEmailDeliveryEnabled();
@@ -287,13 +288,13 @@ export class PassQrEmailService {
       </div>
     </div>
 
-    <!-- TICKET NUMBER -->
+    <!-- ORDER ID -->
     <div style="background: #181126; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 12px; padding: 8px 14px; margin: 12px 0;">
       <div style="font-size: 8.5px; font-weight: 600; letter-spacing: 0.12em; color: #94A3B8; text-transform: uppercase;">
-        TICKET NUMBER
+        ORDER ID
       </div>
       <div style="font-family: monospace; font-size: 13px; font-weight: 800; color: #F8FAFC; letter-spacing: 0.08em; margin-top: 2px;">
-        ${holder.ticketNumber}
+        ${orderIdentifier}
       </div>
     </div>
 
@@ -336,7 +337,7 @@ export class PassQrEmailService {
         html: passHtml,
         attachments: [
           {
-            filename: `pass-qr-${holder.ticketNumber || holder.id}.png`,
+            filename: `pass-qr-${orderIdentifier}.png`,
             content: qrBuffer,
             contentType: "image/png",
             cid: cidQr,
@@ -345,7 +346,7 @@ export class PassQrEmailService {
       });
 
       console.log(
-        `[QR EMAIL DELIVERY: DISPATCHED] Real email successfully sent to ${targetEmail} for ticket ${holder.ticketNumber}`
+        `[QR EMAIL DELIVERY: DISPATCHED] Real email successfully sent to ${targetEmail} for order ${orderIdentifier}`
       );
 
       return {

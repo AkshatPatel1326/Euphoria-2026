@@ -5,6 +5,7 @@ import { RegistrationStatus, ParticipantCategory } from "../../../generated/pris
 import { generateTicketNumber, generateQrToken } from "./pass-qr.service";
 import { generateFestivalPassId } from "./pass.service";
 import { SponsoredPassService } from "./sponsored-pass.service";
+import { PassQrEmailService } from "./pass-qr-email.service";
 
 /**
  * Generates unique Festival Pass Order ID with regular PAS format:
@@ -278,6 +279,22 @@ export class ManualPassService {
 
     const { purchase, holder } = result as { purchase: any; holder: any };
 
+    // Trigger QR delivery via existing PassQrEmailService (safely handled if email fails or if QR_PASS_EMAIL_ENABLED is false)
+    let deliveryStatus: "SIMULATED" | "SENT" | "FAILED" = "SIMULATED";
+    try {
+      if (holder && holder.id && holder.email && PassQrEmailService.isValidEmail(holder.email)) {
+        const deliveryRes = await PassQrEmailService.deliverPassHolderQrEmail(holder.id);
+        deliveryStatus = deliveryRes.status;
+      }
+    } catch (emailErr: any) {
+      // Non-blocking: Pass creation is confirmed and valid even if email dispatch encounters an issue
+      console.error(
+        "[ManualPassService] Non-fatal error dispatching QR email for manual pass:",
+        emailErr?.message || emailErr
+      );
+      deliveryStatus = "FAILED";
+    }
+
     return {
       success: true,
       isDuplicate: false,
@@ -298,7 +315,7 @@ export class ManualPassService {
         isActive: holder.isActive,
       },
       qrStatus: "READY",
-      deliveryStatus: "SIMULATED",
+      deliveryStatus,
     };
   }
 
