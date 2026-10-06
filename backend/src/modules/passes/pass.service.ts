@@ -135,7 +135,7 @@ export class PassService {
 
     if (rawCategory === "GENERAL" || rawCategory === "GENERAL_PARTICIPANT") {
       throw new HttpError(
-        "General Public category is not available for festival passes. Allowed categories: SAGE Student, Other College/School Student",
+        "General Public category is not available for festival passes. Allowed categories: SAGE Student, Alumni, Other College/School Student",
         400
       );
     }
@@ -143,28 +143,38 @@ export class PassService {
       rawCategory !== "SAGE" &&
       rawCategory !== "SAGE_STUDENT" &&
       rawCategory !== "SAGE_UNIVERSITY_STUDENT" &&
+      rawCategory !== "ALUMNI" &&
+      rawCategory !== "SAGE_ALUMNI" &&
       rawCategory !== "OTHER_COLLEGE" &&
       rawCategory !== "OTHER_COLLEGE_STUDENT" &&
       rawCategory !== "OTHER_COLLEGE_SCHOOL_STUDENT" &&
       rawCategory !== "OTHER_COLLEGE_SCHOOL"
     ) {
       throw new HttpError(
-        "Invalid participant category. Allowed categories: SAGE Student, Other College/School Student",
+        "Invalid participant category. Allowed categories: SAGE Student, Alumni, Other College/School Student",
         400
       );
     }
 
-    const participantCategory =
+    let participantCategory: ParticipantCategory;
+    if (
       rawCategory === "SAGE" ||
       rawCategory === "SAGE_STUDENT" ||
       rawCategory === "SAGE_UNIVERSITY_STUDENT"
-        ? ParticipantCategory.SAGE
-        : ParticipantCategory.OTHER_COLLEGE;
+    ) {
+      participantCategory = ParticipantCategory.SAGE;
+    } else if (rawCategory === "ALUMNI" || rawCategory === "SAGE_ALUMNI") {
+      participantCategory = ParticipantCategory.ALUMNI;
+    } else {
+      participantCategory = ParticipantCategory.OTHER_COLLEGE;
+    }
 
     let institute = input.institute?.trim() || null;
     let year = input.year?.trim() || null;
     let semester: string | null = null;
     let collegeName = input.collegeName?.trim() || null;
+    let course = input.course?.trim() || null;
+    let graduationYear = input.graduationYear?.trim() || null;
 
     if (participantCategory === ParticipantCategory.SAGE) {
       if (!institute) {
@@ -188,8 +198,28 @@ export class PassService {
         throw new HttpError(`Semester mismatch: ${year} must correspond to ${semester}`, 400);
       }
 
-      // SAGE students do not have an external college name
+      // SAGE students do not have an external college name or alumni fields
       collegeName = null;
+      course = null;
+      graduationYear = null;
+    } else if (participantCategory === ParticipantCategory.ALUMNI) {
+      if (!institute) {
+        throw new HttpError("Please select your SAGE institute", 400);
+      }
+      if (!isValidSageInstitute(institute)) {
+        throw new HttpError("Invalid institute selected", 400);
+      }
+      if (!course) {
+        throw new HttpError("Course / Program is required for Alumni", 400);
+      }
+      if (!graduationYear) {
+        throw new HttpError("Graduation Year is required for Alumni", 400);
+      }
+
+      // Alumni do not have external college name, current year, or semester
+      collegeName = null;
+      year = null;
+      semester = null;
     } else {
       if (!collegeName) {
         throw new HttpError(
@@ -197,10 +227,31 @@ export class PassService {
           400
         );
       }
-      // Non-SAGE students: SAGE-specific academic fields must not be set
+      // Non-SAGE students: SAGE-specific academic fields and alumni fields must not be set
       institute = null;
       year = null;
       semester = null;
+      course = null;
+      graduationYear = null;
+    }
+
+    // Referral Validation (Optional)
+    let referenceType: string | null = null;
+    let referenceName: string | null = null;
+
+    if (input.referenceType && input.referenceType.trim() !== "") {
+      const normalizedRefType = input.referenceType.trim().toUpperCase();
+      if (normalizedRefType !== "FACULTY" && normalizedRefType !== "STUDENT") {
+        throw new HttpError("Invalid referral type. Allowed values: Faculty, Other Student", 400);
+      }
+      if (!input.referenceName || input.referenceName.trim() === "") {
+        throw new HttpError(
+          `Referral name is required when ${normalizedRefType === "FACULTY" ? "Faculty" : "Student"} referral is selected`,
+          400
+        );
+      }
+      referenceType = normalizedRefType;
+      referenceName = input.referenceName.trim();
     }
 
     // Strictly validate quantity: integer between 1 and 10
@@ -338,6 +389,10 @@ export class PassService {
           institute,
           year,
           semester,
+          course,
+          graduationYear,
+          referenceType,
+          referenceName,
           quantity,
           status: initialStatus,
           isEmailVerified: true,

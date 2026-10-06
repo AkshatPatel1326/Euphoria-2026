@@ -25,6 +25,7 @@ enum ParticipantCategory {
   SAGE
   OTHER_COLLEGE
   GENERAL
+  ALUMNI
 }
 
 enum RegistrationType {
@@ -460,6 +461,10 @@ model PassPurchase {
   institute           String?
   year                String?
   semester            String?
+  course              String?
+  graduationYear      String?
+  referenceType       String?
+  referenceName       String?
   quantity            Int                 @default(1)
 
   holders             PassHolder[]

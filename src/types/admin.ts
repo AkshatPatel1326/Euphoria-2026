@@ -6,7 +6,7 @@ export type PaymentStatus = "PENDING" | "SUCCESS" | "FAILED" | "CANCELLED";
 
 export type PaymentMethod = "UPI" | "CARD" | "NETBANKING" | "OTHER";
 
-export type ParticipantCategory = "SAGE" | "OTHER_COLLEGE" | "GENERAL";
+export type ParticipantCategory = "SAGE" | "OTHER_COLLEGE" | "GENERAL" | "ALUMNI";
 
 export interface Category {
   id: string;
@@ -210,6 +210,10 @@ export interface AdminPassPurchase {
   institute?: string | null;
   year?: string | null;
   semester?: string | null;
+  course?: string | null;
+  graduationYear?: string | null;
+  referenceType?: "FACULTY" | "STUDENT" | string | null;
+  referenceName?: string | null;
   quantity: number;
   holders?: AdminPassHolder[];
   isEmailVerified: boolean;

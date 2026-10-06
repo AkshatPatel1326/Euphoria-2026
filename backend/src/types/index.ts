@@ -279,6 +279,10 @@ export interface CreatePassPurchaseInput {
   institute?: string;
   year?: string;
   semester?: string;
+  course?: string;
+  graduationYear?: string;
+  referenceType?: string | null;
+  referenceName?: string | null;
   verificationToken?: string;
   paymentMethod?: PaymentMethod | string;
   recipients?: PassRecipientInput[];

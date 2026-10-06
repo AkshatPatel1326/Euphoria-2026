@@ -14,8 +14,12 @@ export const PASS_CSV_HEADERS = [
   "Category",
   "College",
   "Institute",
+  "Course",
   "Year",
   "Semester",
+  "Graduation Year",
+  "Reference Type",
+  "Reference Name",
   "Pass Name",
   "Quantity",
   "Admin Status",
@@ -40,8 +44,12 @@ export interface PassCsvRow {
   category: string;
   college: string;
   institute: string;
+  course: string;
   year: string;
   semester: string;
+  graduationYear: string;
+  referenceType: string;
+  referenceName: string;
   passName: string;
   quantity: number;
   adminStatus: string;
@@ -130,8 +138,12 @@ export function expandPassPurchaseToRows(purchase: AdminPassPurchase): PassCsvRo
       category: purchase.participantCategory || "",
       college: purchase.collegeName || "",
       institute: purchase.institute || "",
+      course: purchase.course || "",
       year: purchase.year || "",
       semester: purchase.semester || "",
+      graduationYear: purchase.graduationYear || "",
+      referenceType: purchase.referenceType || "",
+      referenceName: purchase.referenceName || "",
       passName: purchase.pass?.name || "",
       quantity: purchase.quantity,
       adminStatus:
@@ -179,8 +191,12 @@ export function generatePassPurchasesCsv(purchases: AdminPassPurchase[]): {
       escapeCsvValue(row.category),
       escapeCsvValue(row.college),
       escapeCsvValue(row.institute),
+      escapeCsvValue(row.course),
       escapeCsvValue(row.year),
       escapeCsvValue(row.semester),
+      escapeCsvValue(row.graduationYear),
+      escapeCsvValue(row.referenceType),
+      escapeCsvValue(row.referenceName),
       escapeCsvValue(row.passName),
       escapeCsvValue(row.quantity),
       escapeCsvValue(row.adminStatus),

@@ -17,6 +17,7 @@ import {
   Calendar,
   ChevronDown,
   Users,
+  Award,
 } from "lucide-react";
 import { useNavigate } from "react-router";
 import { apiPost, formatOtpRateLimitMessage } from "@/lib/api";
@@ -55,10 +56,14 @@ export function PassPurchaseModal({
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
-  const [category, setCategory] = useState<"SAGE" | "OTHER_COLLEGE">("SAGE");
+  const [category, setCategory] = useState<"SAGE" | "ALUMNI" | "OTHER_COLLEGE">("SAGE");
   const [collegeName, setCollegeName] = useState("");
   const [institute, setInstitute] = useState("");
   const [year, setYear] = useState("");
+  const [course, setCourse] = useState("");
+  const [graduationYear, setGraduationYear] = useState("");
+  const [referenceType, setReferenceType] = useState<"FACULTY" | "STUDENT" | "">("");
+  const [referenceName, setReferenceName] = useState("");
   const [quantity, setQuantity] = useState(1);
   const [holders, setHolders] = useState<PassHolderInput[]>([]);
 
@@ -97,9 +102,14 @@ export function PassPurchaseModal({
       setDebugOtp(null);
       setApiError(null);
       setErrors({});
+      setCategory("SAGE");
       setInstitute("");
       setYear("");
+      setCourse("");
+      setGraduationYear("");
       setCollegeName("");
+      setReferenceType("");
+      setReferenceName("");
       setQuantity(1);
       setHolders([]);
     }
@@ -174,9 +184,16 @@ export function PassPurchaseModal({
     if (category === "SAGE") {
       if (!institute.trim()) errs.institute = "Please select your institute.";
       if (!year.trim()) errs.year = "Please select your year.";
-    }
-    if (category === "OTHER_COLLEGE" && !collegeName.trim()) {
+    } else if (category === "ALUMNI") {
+      if (!institute.trim()) errs.institute = "Please select your SAGE institute.";
+      if (!course.trim()) errs.course = "Course / program is required.";
+      if (!graduationYear.trim()) errs.graduationYear = "Graduation year is required.";
+    } else if (category === "OTHER_COLLEGE" && !collegeName.trim()) {
       errs.collegeName = "College/school name is required";
+    }
+
+    if (referenceType && !referenceName.trim()) {
+      errs.referenceName = `${referenceType === "FACULTY" ? "Faculty" : "Student"} name is required`;
     }
 
     // Validate additional pass recipients when quantity > 1
@@ -296,9 +313,13 @@ export function PassPurchaseModal({
         phone: phone.trim(),
         participantCategory: category,
         collegeName: category === "OTHER_COLLEGE" ? collegeName.trim() : undefined,
-        institute: category === "SAGE" ? institute.trim() : undefined,
+        institute: category === "SAGE" || category === "ALUMNI" ? institute.trim() : undefined,
         year: category === "SAGE" ? year.trim() : undefined,
         semester: category === "SAGE" && year ? getSemesterFromYear(year) : undefined,
+        course: category === "ALUMNI" ? course.trim() : undefined,
+        graduationYear: category === "ALUMNI" ? graduationYear.trim() : undefined,
+        referenceType: referenceType || undefined,
+        referenceName: referenceType && referenceName.trim() ? referenceName.trim() : undefined,
         quantity,
         recipients: recipientsPayload,
         verificationToken: token,
@@ -528,10 +549,11 @@ export function PassPurchaseModal({
                   <label className="text-[10px] font-semibold tracking-wider uppercase text-white/40">
                     Category *
                   </label>
-                  <div className="grid grid-cols-2 gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
                     {[
                       { id: "SAGE" as const, label: "SAGE Student", icon: GraduationCap },
-                      { id: "OTHER_COLLEGE" as const, label: "Other College/School Student", icon: Building2 },
+                      { id: "ALUMNI" as const, label: "Alumni", icon: Award },
+                      { id: "OTHER_COLLEGE" as const, label: "Other College / School", icon: Building2 },
                     ].map((cat) => {
                       const Icon = cat.icon;
                       const active = category === cat.id;
@@ -546,6 +568,8 @@ export function PassPurchaseModal({
                               delete next.institute;
                               delete next.year;
                               delete next.collegeName;
+                              delete next.course;
+                              delete next.graduationYear;
                               return next;
                             });
                           }}
@@ -569,7 +593,7 @@ export function PassPurchaseModal({
                     {/* Institute dropdown */}
                     <div className="space-y-1">
                       <label className="text-[10px] font-semibold tracking-wider uppercase text-white/40">
-                        Institute
+                        Institute *
                       </label>
                       <div className="relative">
                         <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-white/20 pointer-events-none" />
@@ -607,7 +631,7 @@ export function PassPurchaseModal({
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <div className="space-y-1">
                         <label className="text-[10px] font-semibold tracking-wider uppercase text-white/40">
-                          Year
+                          Year *
                         </label>
                         <div className="relative">
                           <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-white/20 pointer-events-none" />
@@ -661,11 +685,110 @@ export function PassPurchaseModal({
                   </div>
                 )}
 
+                {/* SAGE Alumni fields */}
+                {category === "ALUMNI" && (
+                  <div className="space-y-3">
+                    {/* SAGE Institute dropdown */}
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-semibold tracking-wider uppercase text-white/40">
+                        SAGE Institute *
+                      </label>
+                      <div className="relative">
+                        <Building2 className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-white/20 pointer-events-none" />
+                        <select
+                          value={institute}
+                          onChange={(e) => {
+                            setInstitute(e.target.value);
+                            setErrors((prev) => {
+                              const next = { ...prev };
+                              delete next.institute;
+                              return next;
+                            });
+                          }}
+                          className={`w-full appearance-none bg-neutral-900/90 border ${
+                            errors.institute ? "border-red-400/50" : "border-white/[0.08]"
+                          } rounded-xl pl-9 pr-9 py-2 text-xs ${
+                            institute ? "text-white" : "text-white/30"
+                          } focus:outline-none focus:border-euphoria-aqua/50 transition-all cursor-pointer`}
+                        >
+                          <option value="" disabled className="bg-neutral-900 text-white/30">
+                            Select your SAGE institute
+                          </option>
+                          {SAGE_INSTITUTES.map((inst) => (
+                            <option key={inst} value={inst} className="bg-neutral-900 text-white py-1">
+                              {inst}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 size-4 text-white/30 pointer-events-none" />
+                      </div>
+                      {errors.institute && <p className="text-[10px] text-red-400">{errors.institute}</p>}
+                    </div>
+
+                    {/* Course / Program & Graduation Year */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-semibold tracking-wider uppercase text-white/40">
+                          Course / Program *
+                        </label>
+                        <div className="relative">
+                          <BookOpen className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-white/20 pointer-events-none" />
+                          <input
+                            type="text"
+                            required
+                            value={course}
+                            onChange={(e) => {
+                              setCourse(e.target.value);
+                              setErrors((prev) => {
+                                const next = { ...prev };
+                                delete next.course;
+                                return next;
+                              });
+                            }}
+                            placeholder="e.g. B.Tech CSE, MBA, BCA"
+                            className={`w-full bg-white/[0.04] border ${
+                              errors.course ? "border-red-400/50" : "border-white/[0.08]"
+                            } rounded-xl pl-9 pr-3 py-2 text-xs text-white placeholder-white/20 focus:outline-none focus:border-euphoria-aqua/50 transition-all`}
+                          />
+                        </div>
+                        {errors.course && <p className="text-[10px] text-red-400">{errors.course}</p>}
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[10px] font-semibold tracking-wider uppercase text-white/40">
+                          Graduation Year *
+                        </label>
+                        <div className="relative">
+                          <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-white/20 pointer-events-none" />
+                          <input
+                            type="text"
+                            required
+                            value={graduationYear}
+                            onChange={(e) => {
+                              setGraduationYear(e.target.value);
+                              setErrors((prev) => {
+                                const next = { ...prev };
+                                delete next.graduationYear;
+                                return next;
+                              });
+                            }}
+                            placeholder="e.g. 2024, 2023"
+                            className={`w-full bg-white/[0.04] border ${
+                              errors.graduationYear ? "border-red-400/50" : "border-white/[0.08]"
+                            } rounded-xl pl-9 pr-3 py-2 text-xs text-white placeholder-white/20 focus:outline-none focus:border-euphoria-aqua/50 transition-all`}
+                          />
+                        </div>
+                        {errors.graduationYear && <p className="text-[10px] text-red-400">{errors.graduationYear}</p>}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
                 {/* College Name if other-college */}
                 {category === "OTHER_COLLEGE" && (
                   <div className="space-y-1">
                     <label className="text-[10px] font-semibold tracking-wider uppercase text-white/40">
-                      College / School Name
+                      College / School Name *
                     </label>
                     <input
                       type="text"
@@ -798,6 +921,110 @@ export function PassPurchaseModal({
                     })}
                   </div>
                 )}
+
+                {/* REFERRED BY (Optional Section) */}
+                <div className="pt-3 border-t border-white/[0.06] space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <label className="text-[10px] font-bold tracking-[0.2em] uppercase text-white/50 flex items-center gap-1.5">
+                      <User className="size-3 text-euphoria-gold" /> REFERRED BY
+                    </label>
+                    <span className="text-[9px] uppercase tracking-wider text-white/40 bg-white/[0.04] px-2 py-0.5 rounded-full border border-white/[0.06]">
+                      Optional
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    {[
+                      { id: "FACULTY" as const, label: "Faculty" },
+                      { id: "STUDENT" as const, label: "Other Student" },
+                    ].map((ref) => {
+                      const active = referenceType === ref.id;
+                      return (
+                        <button
+                          type="button"
+                          key={ref.id}
+                          onClick={() => {
+                            if (active) {
+                              setReferenceType("");
+                              setReferenceName("");
+                              setErrors((prev) => {
+                                const next = { ...prev };
+                                delete next.referenceName;
+                                return next;
+                              });
+                            } else {
+                              setReferenceType(ref.id);
+                              setErrors((prev) => {
+                                const next = { ...prev };
+                                delete next.referenceName;
+                                return next;
+                              });
+                            }
+                          }}
+                          className={`p-2 rounded-xl border text-center transition-all ${
+                            active
+                              ? "bg-euphoria-gold/15 border-euphoria-gold/40 text-white font-semibold"
+                              : "bg-white/[0.02] border-white/[0.06] text-white/50 hover:bg-white/[0.04]"
+                          }`}
+                        >
+                          <span className="text-xs block leading-tight">{ref.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {referenceType === "FACULTY" && (
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-semibold tracking-wider uppercase text-white/40">
+                        Faculty Name *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={referenceName}
+                        onChange={(e) => {
+                          setReferenceName(e.target.value);
+                          setErrors((prev) => {
+                            const next = { ...prev };
+                            delete next.referenceName;
+                            return next;
+                          });
+                        }}
+                        placeholder="Enter faculty member's name"
+                        className={`w-full bg-white/[0.04] border ${
+                          errors.referenceName ? "border-red-400/50" : "border-white/[0.08]"
+                        } rounded-xl px-3 py-2 text-xs text-white placeholder-white/20 focus:outline-none focus:border-euphoria-aqua/50 transition-all`}
+                      />
+                      {errors.referenceName && <p className="text-[10px] text-red-400">{errors.referenceName}</p>}
+                    </div>
+                  )}
+
+                  {referenceType === "STUDENT" && (
+                    <div className="space-y-1">
+                      <label className="text-[10px] font-semibold tracking-wider uppercase text-white/40">
+                        Student Name *
+                      </label>
+                      <input
+                        type="text"
+                        required
+                        value={referenceName}
+                        onChange={(e) => {
+                          setReferenceName(e.target.value);
+                          setErrors((prev) => {
+                            const next = { ...prev };
+                            delete next.referenceName;
+                            return next;
+                          });
+                        }}
+                        placeholder="Enter student's name"
+                        className={`w-full bg-white/[0.04] border ${
+                          errors.referenceName ? "border-red-400/50" : "border-white/[0.08]"
+                        } rounded-xl px-3 py-2 text-xs text-white placeholder-white/20 focus:outline-none focus:border-euphoria-aqua/50 transition-all`}
+                      />
+                      {errors.referenceName && <p className="text-[10px] text-red-400">{errors.referenceName}</p>}
+                    </div>
+                  )}
+                </div>
 
                 <button
                   type="submit"

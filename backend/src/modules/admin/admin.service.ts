@@ -441,6 +441,8 @@ export class AdminService {
           { passNumber: { contains: s, mode: "insensitive" } },
           { collegeName: { contains: s, mode: "insensitive" } },
           { institute: { contains: s, mode: "insensitive" } },
+          { course: { contains: s, mode: "insensitive" } },
+          { referenceName: { contains: s, mode: "insensitive" } },
           {
             holders: {
               some: {

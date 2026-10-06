@@ -159,7 +159,11 @@ export function PassPurchaseDetailModal({
               <div>
                 <span className="text-xs text-white/50 block">Category</span>
                 <Badge variant="secondary" className="text-xs mt-0.5 bg-white/[0.08] text-white/90 border border-white/[0.1]">
-                  {purchase.participantCategory}
+                  {purchase.participantCategory === "ALUMNI"
+                    ? "Alumni"
+                    : purchase.participantCategory === "SAGE"
+                    ? "SAGE Student"
+                    : "Other College / School"}
                 </Badge>
               </div>
               <div className="flex items-center gap-2 text-white/80 text-xs">
@@ -206,6 +210,46 @@ export function PassPurchaseDetailModal({
                     </div>
                   )}
                 </>
+              )}
+              {purchase.participantCategory === "ALUMNI" && (
+                <>
+                  {purchase.institute && (
+                    <div className="sm:col-span-2">
+                      <span className="text-xs text-white/50 block">SAGE Institute</span>
+                      <span className="text-xs text-white/90 font-medium flex items-center gap-1.5 mt-0.5">
+                        <Building className="size-3 text-euphoria-gold/80 shrink-0" />
+                        {purchase.institute}
+                      </span>
+                    </div>
+                  )}
+                  {purchase.course && (
+                    <div>
+                      <span className="text-xs text-white/50 block">Course / Program</span>
+                      <span className="text-xs text-white/90 font-medium flex items-center gap-1.5 mt-0.5">
+                        <BookOpen className="size-3 text-white/40 shrink-0" />
+                        {purchase.course}
+                      </span>
+                    </div>
+                  )}
+                  {purchase.graduationYear && (
+                    <div>
+                      <span className="text-xs text-white/50 block">Graduation Year</span>
+                      <span className="text-xs text-euphoria-gold font-medium flex items-center gap-1.5 mt-0.5">
+                        <Calendar className="size-3 text-euphoria-gold/70 shrink-0" />
+                        {purchase.graduationYear}
+                      </span>
+                    </div>
+                  )}
+                </>
+              )}
+              {purchase.referenceType && purchase.referenceName && (
+                <div className="sm:col-span-2 pt-2 border-t border-white/[0.06]">
+                  <span className="text-xs text-white/50 block">Referred By</span>
+                  <span className="text-xs text-euphoria-aqua font-medium flex items-center gap-1.5 mt-0.5">
+                    <User className="size-3 text-euphoria-aqua/70 shrink-0" />
+                    {purchase.referenceType === "FACULTY" ? "Faculty" : "Other Student"} — {purchase.referenceName}
+                  </span>
+                </div>
               )}
             </div>
           </div>
