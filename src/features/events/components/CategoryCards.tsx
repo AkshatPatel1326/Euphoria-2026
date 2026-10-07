@@ -5,6 +5,7 @@ import { BlurFade } from "@/components/magicui/blur-fade";
 
 /* ── Category-specific atmospheric glow colors ──────────────── */
 const categoryAtmosphere: Record<EventCategory, string> = {
+  festival: "radial-gradient(ellipse 60% 50% at 50% 50%, rgba(245,158,11,0.09) 0%, transparent 70%)",
   cultural: "radial-gradient(ellipse 60% 50% at 50% 50%, rgba(162,50,160,0.08) 0%, transparent 70%)",
   "literary-management": "radial-gradient(ellipse 60% 50% at 50% 50%, rgba(175,153,71,0.06) 0%, transparent 70%)",
   "science-tech": "radial-gradient(ellipse 60% 50% at 50% 50%, rgba(62,238,213,0.06) 0%, transparent 70%)",

@@ -51,7 +51,7 @@ import { PassPurchaseDetailModal } from "../components/PassPurchaseDetailModal";
 import { AdminConfirmDialog } from "../components/AdminConfirmDialog";
 import { toast } from "sonner";
 import { parsePaymentHistory, formatPaymentDateTime } from "@/lib/payment-history";
-import { generatePassPurchasesCsv } from "@/lib/pass-csv-export";
+import { generatePassPurchasesCsv, generateReferralCsv } from "@/lib/pass-csv-export";
 import {
   Search,
   Download,
@@ -221,18 +221,30 @@ export function AdminPassesTab({
   });
   const [isLoading, setIsLoading] = useState(true);
   const [isExporting, setIsExporting] = useState(false);
+  const [isExportingReferrals, setIsExportingReferrals] = useState(false);
 
-  // Summary Metrics from real data
-  const totalOrdersCount = overviewStats?.totalPassPurchases ?? pagination.total;
-  const confirmedOrdersCount =
+  // Summary Metrics from real data (Quantity-weighted for passes, order-count for orders)
+  const totalPassesCount =
+    overviewStats?.totalPassPurchases ??
+    purchases.reduce((sum, p) => sum + (p.quantity || 1), 0);
+  const totalOrdersCount =
+    overviewStats?.totalPassOrders ??
+    pagination.total;
+  const confirmedPassesCount =
     overviewStats?.passesByStatus?.confirmed ??
-    purchases.filter((p) => getAdminUnifiedStatus(p) === "CONFIRMED").length;
-  const pendingOrdersCount =
+    purchases
+      .filter((p) => getAdminUnifiedStatus(p) === "CONFIRMED")
+      .reduce((sum, p) => sum + (p.quantity || 1), 0);
+  const pendingPassesCount =
     overviewStats?.passesByStatus?.pending ??
-    purchases.filter((p) => getAdminUnifiedStatus(p) === "PENDING").length;
-  const failedOrCancelledOrdersCount =
+    purchases
+      .filter((p) => getAdminUnifiedStatus(p) === "PENDING")
+      .reduce((sum, p) => sum + (p.quantity || 1), 0);
+  const failedOrCancelledPassesCount =
     overviewStats?.passesByStatus?.failedCancelled ??
-    purchases.filter((p) => getAdminUnifiedStatus(p) === "FAILED_CANCELLED").length;
+    purchases
+      .filter((p) => getAdminUnifiedStatus(p) === "FAILED_CANCELLED")
+      .reduce((sum, p) => sum + (p.quantity || 1), 0);
 
   // Detail Modal & Action Dialog State
   const [activePurchase, setActivePurchase] = useState<AdminPassPurchase | null>(null);
@@ -400,6 +412,47 @@ export function AdminPassesTab({
     }
   };
 
+  // Referral CSV Export: Exports referral dataset to euphoria-referrals.csv
+  const handleExportReferralCSV = async () => {
+    setIsExportingReferrals(true);
+    try {
+      const res = await apiGet<ExportPassResponse>("/admin/pass-purchases/export");
+      const data = res.data.passPurchases;
+
+      if (!data || data.length === 0) {
+        toast.info("No pass purchases available to export referrals.");
+        return;
+      }
+
+      const { csvContent, referralCount } = generateReferralCsv(data);
+
+      if (referralCount === 0) {
+        toast.info("No referral records found among pass purchases.");
+        return;
+      }
+
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.setAttribute("href", url);
+      link.setAttribute("download", "euphoria-referrals.csv");
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+
+      toast.success(
+        `Exported ${referralCount} referral record${
+          referralCount === 1 ? "" : "s"
+        } to euphoria-referrals.csv`
+      );
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to export referrals");
+    } finally {
+      setIsExportingReferrals(false);
+    }
+  };
+
 
   const clearFilters = () => {
     setSearch("");
@@ -558,16 +611,14 @@ export function AdminPassesTab({
       )}
 
       {/* Top Summary Cards (Authoritative & Interactive) */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
         {/* Total Orders */}
         <Card
           onClick={() => {
             setSelectedStatus("all");
             setPage(1);
           }}
-          className={`border border-white/[0.1] bg-[#16112c] rounded-2xl p-4 shadow-lg shadow-black/25 cursor-pointer transition-all hover:border-white/20 ${
-            selectedStatus === "all" ? "ring-1 ring-white/30" : ""
-          }`}
+          className="border border-white/[0.1] bg-[#16112c] rounded-2xl p-4 shadow-lg shadow-black/25 cursor-pointer transition-all hover:border-white/20"
         >
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-white/50">Total Orders</span>
@@ -575,11 +626,31 @@ export function AdminPassesTab({
               <Ticket className="size-3.5" />
             </div>
           </div>
-          <div className="text-2xl font-extrabold text-white mt-1.5">{totalOrdersCount.toLocaleString()}</div>
+          <div className="text-2xl font-extrabold text-white/90 mt-1.5">{totalOrdersCount.toLocaleString()}</div>
           <p className="text-[11px] text-white/50 mt-0.5">Orders recorded</p>
         </Card>
 
-        {/* Confirmed */}
+        {/* Total Passes */}
+        <Card
+          onClick={() => {
+            setSelectedStatus("all");
+            setPage(1);
+          }}
+          className={`border border-white/[0.1] bg-[#16112c] rounded-2xl p-4 shadow-lg shadow-black/25 cursor-pointer transition-all hover:border-purple-500/30 ${
+            selectedStatus === "all" ? "ring-1 ring-purple-500/50" : ""
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-wider text-white/50">Total Passes</span>
+            <div className="flex size-7 items-center justify-center rounded-lg bg-purple-500/15 text-purple-300 border border-purple-500/30">
+              <Users className="size-3.5" />
+            </div>
+          </div>
+          <div className="text-2xl font-extrabold text-white mt-1.5">{totalPassesCount.toLocaleString()}</div>
+          <p className="text-[11px] text-white/50 mt-0.5">Individual passes</p>
+        </Card>
+
+        {/* Confirmed Passes */}
         <Card
           onClick={() => {
             setSelectedStatus((prev) => (prev === "CONFIRMED" ? "all" : "CONFIRMED"));
@@ -590,16 +661,16 @@ export function AdminPassesTab({
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-white/50">Confirmed</span>
+            <span className="text-xs font-semibold uppercase tracking-wider text-white/50">Confirmed Passes</span>
             <div className="flex size-7 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
               <CheckCircle className="size-3.5" />
             </div>
           </div>
-          <div className="text-2xl font-extrabold text-emerald-400 mt-1.5">{confirmedOrdersCount.toLocaleString()}</div>
+          <div className="text-2xl font-extrabold text-emerald-400 mt-1.5">{confirmedPassesCount.toLocaleString()}</div>
           <p className="text-[11px] text-white/50 mt-0.5">Confirmed payment</p>
         </Card>
 
-        {/* Pending */}
+        {/* Pending Passes */}
         <Card
           onClick={() => {
             setSelectedStatus((prev) => (prev === "PENDING" ? "all" : "PENDING"));
@@ -610,12 +681,12 @@ export function AdminPassesTab({
           }`}
         >
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-white/50">Pending</span>
+            <span className="text-xs font-semibold uppercase tracking-wider text-white/50">Pending Passes</span>
             <div className="flex size-7 items-center justify-center rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/30">
               <Clock className="size-3.5" />
             </div>
           </div>
-          <div className="text-2xl font-extrabold text-amber-300 mt-1.5">{pendingOrdersCount.toLocaleString()}</div>
+          <div className="text-2xl font-extrabold text-amber-300 mt-1.5">{pendingPassesCount.toLocaleString()}</div>
           <p className="text-[11px] text-white/50 mt-0.5">Awaiting verification</p>
         </Card>
 
@@ -635,7 +706,7 @@ export function AdminPassesTab({
               <XCircle className="size-3.5" />
             </div>
           </div>
-          <div className="text-2xl font-extrabold text-rose-400 mt-1.5">{failedOrCancelledOrdersCount.toLocaleString()}</div>
+          <div className="text-2xl font-extrabold text-rose-400 mt-1.5">{failedOrCancelledPassesCount.toLocaleString()}</div>
           <p className="text-[11px] text-white/50 mt-0.5">Failed or cancelled</p>
         </Card>
       </div>
@@ -683,7 +754,7 @@ export function AdminPassesTab({
               size="sm"
               onClick={handleExportCSV}
               disabled={isExporting || pagination.total === 0}
-              className="gap-1.5 text-xs bg-white/[0.04] border-white/[0.12] text-white/85 hover:bg-white/[0.08] hover:text-white"
+              className="gap-1.5 text-xs bg-white/[0.04] border-white/[0.12] text-white/85 hover:bg-white/[0.08] hover:text-white cursor-pointer"
             >
               {isExporting ? (
                 <Loader2 className="size-3.5 animate-spin" />
@@ -691,6 +762,21 @@ export function AdminPassesTab({
                 <Download className="size-3.5" />
               )}
               Export CSV ({pagination.total})
+            </Button>
+
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={handleExportReferralCSV}
+              disabled={isExportingReferrals}
+              className="gap-1.5 text-xs bg-emerald-500/10 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20 hover:text-emerald-200 cursor-pointer"
+            >
+              {isExportingReferrals ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Download className="size-3.5 text-emerald-400" />
+              )}
+              Export Referral CSV
             </Button>
           </div>
         </div>

@@ -1050,3 +1050,212 @@ export const recoverPassByOrderIdHandler = async (
   }
 };
 
+/* ═══════════════════════════════════════════════════════════════
+   EVENT QR CONTROLLER HANDLERS (Standup & Magic Show)
+   ═══════════════════════════════════════════════════════════════ */
+
+/**
+ * GET /api/admin/event-qr/registrations
+ * List/search registrations for Standup Comedy & Magic Show
+ */
+export const getEventRegistrationsForQrHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      throw new HttpError("Authentication required.", 401);
+    }
+
+    const { page, limit, search, eventId, status } = req.query;
+
+    const result = await AdminService.getEventRegistrationsForQr(req.user, {
+      page: page ? Number(page) : undefined,
+      limit: limit ? Number(limit) : undefined,
+      search: typeof search === "string" ? search : undefined,
+      eventId: typeof eventId === "string" ? eventId : undefined,
+      status: typeof status === "string" ? status : undefined,
+    });
+
+    res.status(200).json({
+      status: "success",
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/admin/event-qr/:registrationId/qr
+ * Retrieve rendered QR code for an event registration
+ */
+export const getEventRegistrationQrHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      throw new HttpError("Authentication required.", 401);
+    }
+
+    const registrationId = String(req.params.registrationId || "").trim();
+    const result = await AdminService.getEventRegistrationQr(registrationId, req.user);
+
+    res.status(200).json({
+      status: "success",
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/admin/event-qr/:registrationId/send
+ * Dispatch individual Event QR email
+ */
+export const sendEventRegistrationQrHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      throw new HttpError("Authentication required.", 401);
+    }
+
+    const registrationId = String(req.params.registrationId || "").trim();
+    const { customRecipientEmail, isResend } = req.body || {};
+
+    const result = await AdminService.sendEventRegistrationQr(registrationId, req.user, {
+      customRecipientEmail: typeof customRecipientEmail === "string" ? customRecipientEmail : undefined,
+      isResend: Boolean(isResend),
+    });
+
+    res.status(200).json(result);
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/admin/event-qr/bulk-send
+ * Dispatch bulk Event QR emails (Standup, Magic, or both)
+ */
+export const bulkSendEventQrHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      throw new HttpError("Authentication required.", 401);
+    }
+
+    const { eventIds } = req.body || {};
+    const result = await AdminService.bulkSendEventQr(req.user, {
+      eventIds: Array.isArray(eventIds) ? eventIds : undefined,
+    });
+
+    res.status(200).json(result);
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/admin/event-qr/backfill
+ * Run idempotent backfill for existing confirmed registrations
+ */
+export const backfillEventQrHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      throw new HttpError("Authentication required.", 401);
+    }
+
+    const { eventIds } = req.body || {};
+    const result = await AdminService.backfillEventQr(req.user, {
+      eventIds: Array.isArray(eventIds) ? eventIds : undefined,
+    });
+
+    res.status(200).json(result);
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/admin/event-scanner/scan
+ * Admin Event Ticket Scanner endpoint
+ */
+export const scanEventTicketAdminHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      throw new HttpError("Authentication required.", 401);
+    }
+
+    const { tokenOrTicket, eventId, gate } = req.body || {};
+    if (!tokenOrTicket) {
+      throw new HttpError("tokenOrTicket is required", 400);
+    }
+    if (!eventId) {
+      throw new HttpError("eventId is required", 400);
+    }
+
+    const result = await AdminService.scanEventTicket(req.user, {
+      tokenOrTicket: String(tokenOrTicket).trim(),
+      eventId: String(eventId).trim(),
+      gate: typeof gate === "string" ? gate.trim() : undefined,
+    });
+
+    res.status(200).json({
+      status: "success",
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/admin/event-scanner/stats
+ * Admin Event Scanner Stats
+ */
+export const getEventScannerStatsAdminHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      throw new HttpError("Authentication required.", 401);
+    }
+
+    const eventId = String(req.query.eventId || "").trim();
+    if (!eventId) {
+      throw new HttpError("eventId query param is required", 400);
+    }
+
+    const result = await AdminService.getEventScannerStats(req.user, eventId);
+
+    res.status(200).json({
+      status: "success",
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+

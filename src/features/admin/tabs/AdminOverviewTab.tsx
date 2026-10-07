@@ -64,14 +64,14 @@ export function AdminOverviewTab({
           </CardContent>
         </Card>
 
-        {/* Pass Orders — Admin Only */}
+        {/* Festival Passes — Admin Only */}
         {isAdmin && (
           <Card className="border border-white/[0.1] bg-[#16112c] rounded-2xl p-5 shadow-lg shadow-black/25 hover:border-white/[0.18] transition-all">
             <CardHeader className="p-0 flex flex-row items-center justify-between pb-3">
               <CardTitle className="text-xs font-semibold uppercase tracking-wider text-white/60">
-                Pass Orders
+                Festival Passes
               </CardTitle>
-              <div className="flex size-9 items-center justify-center rounded-xl bg-indigo-500/15 text-indigo-300 border border-indigo-500/30">
+              <div className="flex size-9 items-center justify-center rounded-xl bg-purple-500/15 text-purple-300 border border-purple-500/30">
                 <Ticket className="size-4" />
               </div>
             </CardHeader>
@@ -88,6 +88,11 @@ export function AdminOverviewTab({
                   <Clock className="size-3 mr-1" />
                   {stats.passesByStatus.pending} pending
                 </span>
+                {stats.totalPassOrders != null && (
+                  <span className="text-[11px] text-white/40 block w-full mt-0.5">
+                    Across {stats.totalPassOrders} purchase orders
+                  </span>
+                )}
               </div>
             </CardContent>
           </Card>

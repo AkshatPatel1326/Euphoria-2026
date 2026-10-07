@@ -9,7 +9,7 @@ import type {
   AdminPassPurchase,
 } from "@/types/admin";
 import { getAdminUnifiedStatus } from "@/lib/admin-status";
-import { generatePassPurchasesCsv } from "@/lib/pass-csv-export";
+import { generatePassPurchasesCsv, generateReferralCsv } from "@/lib/pass-csv-export";
 import { toast } from "sonner";
 import {
   Download,
@@ -20,6 +20,7 @@ import {
   FileSpreadsheet,
   CheckCircle2,
   ExternalLink,
+  UserCheck,
 } from "lucide-react";
 
 interface AdminExportTabProps {
@@ -45,6 +46,46 @@ interface ExportPassResponse {
 export function AdminExportTab({ stats }: AdminExportTabProps) {
   const [isExportingPasses, setIsExportingPasses] = useState(false);
   const [isExportingRegistrations, setIsExportingRegistrations] = useState(false);
+  const [isExportingReferrals, setIsExportingReferrals] = useState(false);
+
+  // Export Festival Pass Referrals to CSV
+  const handleExportReferrals = async () => {
+    setIsExportingReferrals(true);
+    try {
+      const res = await apiGet<ExportPassResponse>("/admin/pass-purchases/export");
+      const data = res.data.passPurchases;
+      if (!data || data.length === 0) {
+        toast.error("No festival pass orders available to export");
+        return;
+      }
+
+      const { csvContent, referralCount } = generateReferralCsv(data);
+      if (referralCount === 0) {
+        toast.info("No referral records found among pass purchases.");
+        return;
+      }
+
+      const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.setAttribute("href", url);
+      link.setAttribute("download", "euphoria-referrals.csv");
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      URL.revokeObjectURL(url);
+
+      toast.success(
+        `Exported ${referralCount} referral record${
+          referralCount === 1 ? "" : "s"
+        } to euphoria-referrals.csv`
+      );
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : "Failed to export referrals");
+    } finally {
+      setIsExportingReferrals(false);
+    }
+  };
 
   // Export Festival Pass Orders to CSV
   const handleExportPassOrders = async () => {
@@ -221,7 +262,7 @@ export function AdminExportTab({ stats }: AdminExportTabProps) {
       </div>
 
       {/* Export Cards Grid */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
         {/* Card 1: Festival Pass Orders */}
         <Card className="border border-white/[0.1] bg-[#16112c] rounded-2xl shadow-lg shadow-black/25 flex flex-col justify-between hover:border-white/[0.18] transition-all">
           <CardHeader className="p-5 pb-3">
@@ -253,9 +294,9 @@ export function AdminExportTab({ stats }: AdminExportTabProps) {
               </div>
               {stats && (
                 <div className="flex items-center justify-between">
-                  <span className="text-white/60">Available Orders</span>
+                  <span className="text-white/60">Available Records</span>
                   <span className="font-semibold text-emerald-400">
-                    {stats.totalPassPurchases} orders
+                    {stats.totalPassOrders ?? stats.totalPassPurchases} orders ({stats.totalPassPurchases} passes)
                   </span>
                 </div>
               )}
@@ -336,6 +377,62 @@ export function AdminExportTab({ stats }: AdminExportTabProps) {
                 <>
                   <Download className="size-3.5" />
                   Export Registrations CSV
+                </>
+              )}
+            </Button>
+          </CardContent>
+        </Card>
+
+        {/* Card 3: Festival Pass Referrals */}
+        <Card className="border border-white/[0.1] bg-[#16112c] rounded-2xl shadow-lg shadow-black/25 flex flex-col justify-between hover:border-white/[0.18] transition-all">
+          <CardHeader className="p-5 pb-3">
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <div className="flex size-9 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                <UserCheck className="size-4" />
+              </div>
+              <Badge variant="outline" className="text-[10px] font-semibold border-white/[0.12] text-white/70">
+                CSV FORMAT
+              </Badge>
+            </div>
+            <CardTitle className="text-base font-bold text-white">
+              Festival Pass Referrals
+            </CardTitle>
+            <CardDescription className="text-xs text-white/60 mt-1 leading-relaxed">
+              Referral records captured from Festival Pass purchases. Contains user contact details, institute, department, referral type (Faculty / Student), referred by name, pass category, and purchase timestamp.
+            </CardDescription>
+          </CardHeader>
+
+          <CardContent className="p-5 pt-0 space-y-4">
+            <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] p-3 text-xs space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-white/60">Data Source</span>
+                <span className="font-medium text-white">Pass Purchases (Referred Orders)</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-white/60">File Type</span>
+                <span className="font-mono text-[11px] text-white/80">.csv (UTF-8)</span>
+              </div>
+              <div className="flex items-center justify-between">
+                <span className="text-white/60">Export Target</span>
+                <span className="font-mono text-[11px] text-emerald-400">euphoria-referrals.csv</span>
+              </div>
+            </div>
+
+            <Button
+              type="button"
+              onClick={handleExportReferrals}
+              disabled={isExportingReferrals}
+              className="w-full gap-2 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-semibold text-xs h-9.5 rounded-xl shadow-sm transition-all cursor-pointer"
+            >
+              {isExportingReferrals ? (
+                <>
+                  <Loader2 className="size-3.5 animate-spin" />
+                  Preparing Referral CSV...
+                </>
+              ) : (
+                <>
+                  <Download className="size-3.5" />
+                  Export Referral CSV
                 </>
               )}
             </Button>

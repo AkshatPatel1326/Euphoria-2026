@@ -122,6 +122,7 @@ export default function VolunteerScannerPage() {
 
   // Scanner Configuration & Day/Gate selection
   const [config, setConfig] = useState<ScannerConfigResponse["data"] | null>(null);
+  const [gateMode, setGateMode] = useState<"pass" | "cultural-12" | "cultural-11">("pass");
   const [selectedDay, setSelectedDay] = useState<number>(1); // Default to 28 OCT 2026 (Day 1)
   const [selectedGate, setSelectedGate] = useState<string>("Gate 1");
   const [customGate, setCustomGate] = useState<string>("");
@@ -164,6 +165,11 @@ export default function VolunteerScannerPage() {
   // Tracks whether the operator has manually chosen a day.
   // fetchConfig must NEVER overwrite a deliberate user selection.
   const hasUserSelectedDayRef = useRef<boolean>(false);
+
+  const gateModeRef = useRef(gateMode);
+  useEffect(() => {
+    gateModeRef.current = gateMode;
+  }, [gateMode]);
 
   useEffect(() => {
     isResultActiveRef.current = Boolean(lastResult || isValidating);
@@ -339,34 +345,64 @@ export default function VolunteerScannerPage() {
 
       setIsValidating(true);
 
+      const currentMode = gateModeRef.current || gateMode;
       const targetDay = selectedDayRef.current || selectedDay;
       const targetGate = activeGateRef.current || activeGate;
 
       try {
-        const res = await apiPost<{ status: string; data: ScanResult }>("/scanner/scan", {
-          tokenOrTicket: tokenOrTicket.trim(),
-          day: targetDay,
-          gate: targetGate,
-        });
+        if (currentMode === "cultural-12" || currentMode === "cultural-11") {
+          const res = await apiPost<{ status: string; data: any }>("/scanner/event/scan", {
+            tokenOrTicket: tokenOrTicket.trim(),
+            eventId: currentMode,
+            gate: targetGate,
+          });
 
-        // Connection confirmed healthy
-        setIsOnline(true);
-        setIsReconnecting(false);
+          setIsOnline(true);
+          setIsReconnecting(false);
 
-        const scanData = res.data;
-        setLastResult(scanData);
+          const scanData = res.data;
+          setLastResult(scanData);
 
-        const dateLabel = getDayDisplayName(targetDay);
-        if (scanData.status === "VALID") {
-          playSound("success");
-          toast.success(`ENTRY ALLOWED — ${dateLabel}`);
-          fetchRecentEntries();
-        } else if (scanData.status === "ALREADY_USED") {
-          playSound("warning");
-          toast.warning(`ALREADY USED — ${dateLabel}`);
+          const eventLabel = currentMode === "cultural-12" ? "Standup Comedy" : "Magic Show";
+          if (scanData.status === "VALID") {
+            playSound("success");
+            toast.success(`ENTRY ALLOWED — ${eventLabel}`);
+          } else if (scanData.status === "ALREADY_USED") {
+            playSound("warning");
+            toast.warning(`ALREADY USED — ${eventLabel}`);
+          } else if (scanData.status === "INVALID_EVENT") {
+            playSound("error");
+            toast.error(`INVALID EVENT GATE`);
+          } else {
+            playSound("error");
+            toast.error(`${scanData.message}`);
+          }
         } else {
-          playSound("error");
-          toast.error(`${scanData.message}`);
+          const res = await apiPost<{ status: string; data: ScanResult }>("/scanner/scan", {
+            tokenOrTicket: tokenOrTicket.trim(),
+            day: targetDay,
+            gate: targetGate,
+          });
+
+          // Connection confirmed healthy
+          setIsOnline(true);
+          setIsReconnecting(false);
+
+          const scanData = res.data;
+          setLastResult(scanData);
+
+          const dateLabel = getDayDisplayName(targetDay);
+          if (scanData.status === "VALID") {
+            playSound("success");
+            toast.success(`ENTRY ALLOWED — ${dateLabel}`);
+            fetchRecentEntries();
+          } else if (scanData.status === "ALREADY_USED") {
+            playSound("warning");
+            toast.warning(`ALREADY USED — ${dateLabel}`);
+          } else {
+            playSound("error");
+            toast.error(`${scanData.message}`);
+          }
         }
       } catch (err: any) {
         playSound("error");
@@ -395,7 +431,7 @@ export default function VolunteerScannerPage() {
         setIsValidating(false);
       }
     },
-    [isValidating, selectedDay, activeGate, playSound, fetchRecentEntries, getDayDisplayName]
+    [isValidating, gateMode, selectedDay, activeGate, playSound, fetchRecentEntries, getDayDisplayName]
   );
 
   // Keep a stable ref to handleValidatePass so long-running camera intervals always invoke the latest function
@@ -881,11 +917,57 @@ export default function VolunteerScannerPage() {
 
         {/* Gate & Day Settings Bar */}
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 p-4 rounded-2xl bg-[#16112c] border border-white/[0.08] shadow-xl">
+          {/* Gate Mode Selector: Festival Pass vs Standup Comedy vs Magic Show */}
+          <div className="col-span-1 sm:col-span-2 md:col-span-3 pb-2 border-b border-white/[0.08]">
+            <label className="text-[11px] font-bold uppercase tracking-wider text-white/50 block mb-1.5 flex items-center gap-1.5">
+              <Ticket className="size-3.5 text-cyan-400" />
+              Scanner Gate Admission Mode
+            </label>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => setGateMode("pass")}
+                className={`p-2 rounded-xl text-xs font-bold border transition-all cursor-pointer flex flex-col items-center justify-center ${
+                  gateMode === "pass"
+                    ? "bg-purple-600/30 border-purple-400 text-purple-200 shadow-md shadow-purple-600/20"
+                    : "bg-white/[0.04] border-white/[0.08] text-white/60 hover:text-white"
+                }`}
+              >
+                <span>Festival Pass Admission</span>
+                <span className="text-[10px] text-purple-300/70 font-normal">Multi-Day Festival Passes</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setGateMode("cultural-12")}
+                className={`p-2 rounded-xl text-xs font-bold border transition-all cursor-pointer flex flex-col items-center justify-center ${
+                  gateMode === "cultural-12"
+                    ? "bg-orange-500/30 border-orange-400 text-orange-200 shadow-md shadow-orange-500/20"
+                    : "bg-white/[0.04] border-white/[0.08] text-white/60 hover:text-white"
+                }`}
+              >
+                <span>Standup Comedy Gate</span>
+                <span className="text-[10px] text-orange-300/70 font-normal">Pankaj Upadhyay · 28 Oct</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setGateMode("cultural-11")}
+                className={`p-2 rounded-xl text-xs font-bold border transition-all cursor-pointer flex flex-col items-center justify-center ${
+                  gateMode === "cultural-11"
+                    ? "bg-amber-500/30 border-amber-400 text-amber-200 shadow-md shadow-amber-500/20"
+                    : "bg-white/[0.04] border-white/[0.08] text-white/60 hover:text-white"
+                }`}
+              >
+                <span>Magic Show Gate</span>
+                <span className="text-[10px] text-amber-300/70 font-normal">Sagar Kumar · 30 Oct</span>
+              </button>
+            </div>
+          </div>
+
           {/* Day Selector (Festival Day) */}
-          <div>
+          <div className={gateMode !== "pass" ? "opacity-40 pointer-events-none" : ""}>
             <label className="text-[11px] font-bold uppercase tracking-wider text-white/50 block mb-1.5 flex items-center gap-1.5">
               <Calendar className="size-3.5 text-cyan-400" />
-              Festival Day
+              Festival Day {gateMode !== "pass" ? "(N/A for Event Gate)" : ""}
             </label>
             <div className="grid grid-cols-3 gap-1.5">
               {(config?.festivalDays || [

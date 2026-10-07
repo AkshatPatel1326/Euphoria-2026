@@ -198,6 +198,7 @@ model Event {
   registrations Registration[]
   teams         Team[]
   options       EventOption[]
+  eventEntries  EventEntry[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -377,6 +378,11 @@ model Registration {
   // Selected options/disciplines (e.g. for Power Lifting Bench Press, Squat, Deadlift)
   selectedOptions RegistrationOption[]
 
+  // Event QR & Entry credentials (ONLY for supported single-admission events: Standup Comedy & Magic Show)
+  qrToken    String?     @unique
+  isActive   Boolean     @default(true)
+  eventEntry EventEntry?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -385,6 +391,33 @@ model Registration {
   @@index([status])
   @@index([registrationNumber])
   @@index([email])
+  @@index([qrToken])
+}
+
+// ─────────────────────────────────────────────────────────────
+// EVENT ENTRY LOGS (Standup Comedy & Magic Show)
+// ─────────────────────────────────────────────────────────────
+
+model EventEntry {
+  id             String       @id @default(cuid())
+  registrationId String       @unique // Strictly one entry per confirmed event registration
+  registration   Registration @relation(fields: [registrationId], references: [id], onDelete: Cascade)
+
+  eventId        String
+  event          Event        @relation(fields: [eventId], references: [id], onDelete: Cascade)
+
+  enteredAt      DateTime     @default(now())
+  gate           String?
+  scannerId      String?
+  scannedBy      String?
+
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  @@index([registrationId])
+  @@index([eventId])
+  @@index([enteredAt])
+  @@index([gate])
 }
 
 // ─────────────────────────────────────────────────────────────

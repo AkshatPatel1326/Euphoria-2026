@@ -10,6 +10,8 @@ import { VerificationService } from "../verification/verification.service";
 import { emailService } from "../verification/email.service";
 import { PassQrService } from "../passes/pass-qr.service";
 import { PassQrEmailService } from "../passes/pass-qr-email.service";
+import { EventQrService, isEventQrSupported } from "../events/event-qr.service";
+import { EventQrEmailService } from "../events/event-qr-email.service";
 import type {
   PaymentSimulationInput,
   RegistrationDetail,
@@ -252,6 +254,11 @@ export class PaymentSimulationService {
           },
         });
 
+        // Provision event QR token if supported event
+        if (isEventQrSupported(registration.eventId)) {
+          await EventQrService.provisionEventRegistrationQr(registration.id, tx);
+        }
+
         // Ensure applied Festival Pass is marked used
         if (registration.appliedPassId) {
           await tx.passPurchase.updateMany({
@@ -431,6 +438,10 @@ export class PaymentSimulationService {
           err?.message
         );
       }
+    }
+
+    if (simulateStatus === "SUCCESS" && isEventQrSupported(registration.eventId)) {
+      await EventQrEmailService.automaticDeliveryHook(registration.id);
     }
 
     return result;

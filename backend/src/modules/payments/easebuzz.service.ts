@@ -16,6 +16,8 @@ import { emailService } from "../verification/email.service";
 import { PaymentSimulationService } from "./payment-simulation.service";
 import { PassQrService } from "../passes/pass-qr.service";
 import { PassQrEmailService } from "../passes/pass-qr-email.service";
+import { EventQrService, isEventQrSupported } from "../events/event-qr.service";
+import { EventQrEmailService } from "../events/event-qr-email.service";
 import type {
   InitiatePaymentInput,
   InitiatePaymentResult,
@@ -877,6 +879,9 @@ export class EasebuzzService {
             where: { id: payment.registrationId },
             data: { status: RegistrationStatus.CONFIRMED },
           });
+          if (payment.registration?.eventId && isEventQrSupported(payment.registration.eventId)) {
+            await EventQrService.provisionEventRegistrationQr(payment.registrationId, tx);
+          }
         } else if (payment.passPurchaseId) {
           await tx.passPurchase.update({
             where: { id: payment.passPurchaseId },
@@ -917,6 +922,11 @@ export class EasebuzzService {
               },
             });
             console.log(`[EasebuzzService] Registration confirmation email: SUCCESS for txnid=${txnid}`);
+
+            // STEP 9b: Automatic Event QR Email Delivery Hook (Safe / Simulated when disabled)
+            if (isEventQrSupported(payment.registration.eventId)) {
+              await EventQrEmailService.automaticDeliveryHook(payment.registration.id);
+            }
           } catch (err: any) {
             // Non-fatal for payment: log error, leave confirmationEmailSent false so it remains retryable
             console.error(

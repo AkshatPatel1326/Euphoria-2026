@@ -8,6 +8,8 @@ import {
   scannerHeartbeatHandler,
   scannerLogoutHandler,
   requireActiveScannerSession,
+  scanEventTicketScannerHandler,
+  getEventScannerStatsHandler,
 } from "./scanner.controller";
 import { scannerLoginHandler } from "../auth/auth.controller";
 import { authLimiter } from "../../middleware/rateLimiter";
@@ -64,5 +66,19 @@ router.post("/scan", scanPassEntryHandler);
  * @access  ENTRY_OPERATOR ONLY
  */
 router.get("/recent-entries", getRecentPassEntriesHandler);
+
+/**
+ * @route   POST /api/scanner/event/scan
+ * @desc    Validate Event QR code or Registration Number (Standup & Magic Show)
+ * @access  ENTRY_OPERATOR ONLY
+ */
+router.post("/event/scan", scanEventTicketScannerHandler);
+
+/**
+ * @route   GET /api/scanner/event/stats
+ * @desc    Fetch event scanner gate stats
+ * @access  ENTRY_OPERATOR ONLY
+ */
+router.get("/event/stats", getEventScannerStatsHandler);
 
 export default router;

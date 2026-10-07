@@ -307,8 +307,17 @@ export interface AdminOverviewStats {
     rejected: number;
     failedCancelled?: number;
   };
-  totalPassPurchases: number;
+  totalPassPurchases: number; // Canonical Total Passes = SUM(PassPurchase.quantity)
+  totalPassOrders?: number; // Total Pass Orders = COUNT(PassPurchase.id)
+  totalPasses?: number; // Explicit Total Passes alias = SUM(PassPurchase.quantity)
   passesByStatus: {
+    confirmed: number; // Quantity-weighted confirmed passes = SUM(quantity)
+    pending: number; // Quantity-weighted pending passes = SUM(quantity)
+    cancelled: number;
+    rejected: number;
+    failedCancelled?: number; // Quantity-weighted failed/cancelled passes = SUM(quantity)
+  };
+  ordersByStatus?: {
     confirmed: number;
     pending: number;
     cancelled: number;

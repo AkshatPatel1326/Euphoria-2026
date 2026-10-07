@@ -936,7 +936,7 @@ export function PassPurchaseModal({
                   <div className="grid grid-cols-2 gap-2">
                     {[
                       { id: "FACULTY" as const, label: "Faculty" },
-                      { id: "STUDENT" as const, label: "Other Student" },
+                      { id: "STUDENT" as const, label: "Student" },
                     ].map((ref) => {
                       const active = referenceType === ref.id;
                       return (

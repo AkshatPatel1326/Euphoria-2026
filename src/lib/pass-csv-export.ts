@@ -215,3 +215,98 @@ export function generatePassPurchasesCsv(purchases: AdminPassPurchase[]): {
     totalPassesCount: allRows.length,
   };
 }
+
+export const REFERRAL_CSV_HEADERS = [
+  "User Name",
+  "User Email",
+  "User Phone",
+  "Institute",
+  "Department",
+  "Referred By Type",
+  "Referred By Name",
+  "Pass Category",
+  "Purchased At",
+] as const;
+
+export interface ReferralCsvRow {
+  userName: string;
+  userEmail: string;
+  userPhone: string;
+  institute: string;
+  department: string;
+  referredByType: string;
+  referredByName: string;
+  passCategory: string;
+  purchasedAt: string;
+}
+
+function formatPassCategory(cat?: string | null): string {
+  if (!cat) return "";
+  switch (cat) {
+    case "SAGE":
+      return "SAGE University";
+    case "ALUMNI":
+      return "Alumni";
+    case "OTHER_COLLEGE":
+      return "Other College";
+    case "GENERAL":
+      return "General";
+    default:
+      return cat;
+  }
+}
+
+/**
+ * Generates the dedicated Referral CSV content for orders that contain referral info.
+ * Includes only records where referenceType exists and/or referenceName exists.
+ */
+export function generateReferralCsv(purchases: AdminPassPurchase[]): {
+  csvContent: string;
+  referralCount: number;
+} {
+  const referralPurchases = purchases.filter(
+    (p) =>
+      Boolean(p.referenceType && p.referenceType.trim() !== "") ||
+      Boolean(p.referenceName && p.referenceName.trim() !== "")
+  );
+
+  const rows: ReferralCsvRow[] = referralPurchases.map((purchase) => ({
+    userName: purchase.fullName || "",
+    userEmail: purchase.email || "",
+    userPhone: purchase.phone || "",
+    institute: purchase.institute || purchase.collegeName || "",
+    department: purchase.course || "",
+    referredByType:
+      purchase.referenceType === "FACULTY"
+        ? "Faculty"
+        : purchase.referenceType === "STUDENT"
+        ? "Student"
+        : purchase.referenceType || "",
+    referredByName: purchase.referenceName || "",
+    passCategory: formatPassCategory(purchase.participantCategory),
+    purchasedAt: purchase.createdAt
+      ? new Date(purchase.createdAt).toISOString()
+      : "",
+  }));
+
+  const headerLine = REFERRAL_CSV_HEADERS.map(escapeCsvValue).join(",");
+  const dataLines = rows.map((row) =>
+    [
+      escapeCsvValue(row.userName),
+      escapeCsvValue(row.userEmail),
+      escapeCsvValue(row.userPhone),
+      escapeCsvValue(row.institute),
+      escapeCsvValue(row.department),
+      escapeCsvValue(row.referredByType),
+      escapeCsvValue(row.referredByName),
+      escapeCsvValue(row.passCategory),
+      escapeCsvValue(row.purchasedAt),
+    ].join(",")
+  );
+
+  const csvContent = "\uFEFF" + [headerLine, ...dataLines].join("\r\n");
+  return {
+    csvContent,
+    referralCount: rows.length,
+  };
+}

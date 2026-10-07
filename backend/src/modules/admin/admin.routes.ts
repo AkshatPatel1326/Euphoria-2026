@@ -32,6 +32,13 @@ import {
   issueManualPassHandler,
   getManualPassesHandler,
   recoverPassByOrderIdHandler,
+  getEventRegistrationsForQrHandler,
+  getEventRegistrationQrHandler,
+  sendEventRegistrationQrHandler,
+  bulkSendEventQrHandler,
+  backfillEventQrHandler,
+  scanEventTicketAdminHandler,
+  getEventScannerStatsAdminHandler,
 } from "./admin.controller";
 import {
   getAdminAnnouncementsHandler,
@@ -523,6 +530,87 @@ router.delete(
   "/sponsors/:id",
   requireRole(Role.ADMIN),
   deleteSponsorAdminHandler
+);
+
+/* ═══════════════════════════════════════════════════════════════
+   EVENT QR DELIVERY & ENTRY ENDPOINTS (Standup & Magic Show)
+   ═══════════════════════════════════════════════════════════════ */
+
+/**
+ * @route   GET /api/admin/event-qr/registrations
+ * @desc    Search and list registrations for Standup Comedy & Magic Show
+ * @access  Admin or Organizer
+ */
+router.get(
+  "/event-qr/registrations",
+  requireRole(Role.ADMIN, Role.ORGANIZER),
+  getEventRegistrationsForQrHandler
+);
+
+/**
+ * @route   GET /api/admin/event-qr/:registrationId/qr
+ * @desc    Get rendered QR code data and buffer for an event registration
+ * @access  Admin or Organizer
+ */
+router.get(
+  "/event-qr/:registrationId/qr",
+  requireRole(Role.ADMIN, Role.ORGANIZER),
+  getEventRegistrationQrHandler
+);
+
+/**
+ * @route   POST /api/admin/event-qr/:registrationId/send
+ * @desc    Dispatch individual event QR email
+ * @access  Admin ONLY
+ */
+router.post(
+  "/event-qr/:registrationId/send",
+  requireRole(Role.ADMIN),
+  sendEventRegistrationQrHandler
+);
+
+/**
+ * @route   POST /api/admin/event-qr/bulk-send
+ * @desc    Bulk dispatch event QR emails (Standup, Magic, or both)
+ * @access  Admin ONLY
+ */
+router.post(
+  "/event-qr/bulk-send",
+  requireRole(Role.ADMIN),
+  bulkSendEventQrHandler
+);
+
+/**
+ * @route   POST /api/admin/event-qr/backfill
+ * @desc    Idempotent backfill of QR tokens for existing registrations
+ * @access  Admin ONLY
+ */
+router.post(
+  "/event-qr/backfill",
+  requireRole(Role.ADMIN),
+  backfillEventQrHandler
+);
+
+/**
+ * @route   POST /api/admin/event-scanner/scan
+ * @desc    Admin Event Ticket Scanner endpoint
+ * @access  Admin or Organizer
+ */
+router.post(
+  "/event-scanner/scan",
+  requireRole(Role.ADMIN, Role.ORGANIZER),
+  scanEventTicketAdminHandler
+);
+
+/**
+ * @route   GET /api/admin/event-scanner/stats
+ * @desc    Admin Event Scanner gate entry stats
+ * @access  Admin or Organizer
+ */
+router.get(
+  "/event-scanner/stats",
+  requireRole(Role.ADMIN, Role.ORGANIZER),
+  getEventScannerStatsAdminHandler
 );
 
 export default router;

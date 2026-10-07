@@ -5,6 +5,7 @@ import { getRulebookUrl } from "@/data/rulebooks";
 import { resolveEventPoster, handlePosterError } from "@/lib/poster-resolver";
 
 const categoryAccent: Record<EventCategory, string> = {
+  festival: "text-amber-400",
   cultural: "text-euphoria-purple",
   "literary-management": "text-euphoria-gold",
   "science-tech": "text-euphoria-aqua",
@@ -13,6 +14,7 @@ const categoryAccent: Record<EventCategory, string> = {
 };
 
 const categoryGradients: Record<EventCategory, string> = {
+  festival: "from-amber-900/60 via-euphoria-gold/50 to-purple-900/40",
   cultural: "from-euphoria-plum via-euphoria-purple/60 to-euphoria-plum",
   "literary-management": "from-amber-800/60 via-euphoria-gold/40 to-amber-900/30",
   "science-tech": "from-euphoria-teal/80 via-emerald-700/50 to-euphoria-aqua/30",
@@ -21,6 +23,7 @@ const categoryGradients: Record<EventCategory, string> = {
 };
 
 const categoryLabels: Record<EventCategory, string> = {
+  festival: "Festival",
   cultural: "Cultural",
   "literary-management": "Lit & Mgmt",
   "science-tech": "Sci & Tech",

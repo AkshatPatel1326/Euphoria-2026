@@ -11,6 +11,8 @@ import {
 import { HttpError } from "../../lib/errors";
 import { VerificationService } from "../verification/verification.service";
 import { emailService } from "../verification/email.service";
+import { EventQrService, isEventQrSupported } from "../events/event-qr.service";
+import { EventQrEmailService } from "../events/event-qr-email.service";
 import type {
   CreateRegistrationInput,
   RegistrationDetail,
@@ -846,7 +848,7 @@ export class RegistrationService {
       );
     }
 
-    return await prisma.$transaction(async (tx) => {
+    const result = await prisma.$transaction(async (tx) => {
       // Payment history remains an immutable record of actual payment attempts.
       // Admin manual status action only modifies the registration order status.
 
@@ -869,7 +871,17 @@ export class RegistrationService {
         },
       });
 
+      if (newStatus === RegistrationStatus.CONFIRMED && isEventQrSupported(updated.eventId)) {
+        await EventQrService.provisionEventRegistrationQr(registrationId, tx);
+      }
+
       return updated as unknown as RegistrationDetail;
     });
+
+    if (newStatus === RegistrationStatus.CONFIRMED && isEventQrSupported(result.eventId)) {
+      await EventQrEmailService.automaticDeliveryHook(registrationId);
+    }
+
+    return result;
   }
 }

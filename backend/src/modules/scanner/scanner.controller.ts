@@ -234,3 +234,94 @@ export const getRecentPassEntriesHandler = async (
     });
   }
 };
+
+/**
+ * POST /api/scanner/event/scan
+ * Validates event ticket and atomically records entry for Standup/Magic Show
+ */
+export const scanEventTicketScannerHandler = async (
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> => {
+  try {
+    const { tokenOrTicket, eventId, gate } = req.body || {};
+
+    if (!tokenOrTicket || typeof tokenOrTicket !== "string" || !tokenOrTicket.trim()) {
+      res.status(400).json({
+        status: "fail",
+        message: "tokenOrTicket is required",
+      });
+      return;
+    }
+
+    if (!eventId || typeof eventId !== "string" || !eventId.trim()) {
+      res.status(400).json({
+        status: "fail",
+        message: "eventId is required",
+      });
+      return;
+    }
+
+    const effectiveScannerId =
+      req.scannerId || req.user?.scannerId || "SCANNER";
+
+    const scannerUser = {
+      id: effectiveScannerId,
+      name: effectiveScannerId,
+      email: req.user?.email || "scanner@euphoria.test",
+      role: req.user?.role || "ENTRY_OPERATOR" as any,
+    };
+
+    const { EventEntryService } = await import("../events/event-entry.service");
+    const result = await EventEntryService.validateAndRecordEntry({
+      tokenOrTicket: tokenOrTicket.trim(),
+      eventId: eventId.trim(),
+      gate: typeof gate === "string" ? gate.trim() : undefined,
+      scannerUser,
+    });
+
+    res.status(200).json({
+      status: "success",
+      data: result,
+    });
+  } catch (err: any) {
+    res.status(500).json({
+      status: "error",
+      message: err.message || "Failed to validate event ticket",
+    });
+  }
+};
+
+/**
+ * GET /api/scanner/event/stats
+ * Event gate scanner stats
+ */
+export const getEventScannerStatsHandler = async (
+  req: AuthenticatedRequest,
+  res: Response
+): Promise<void> => {
+  try {
+    const eventId = String(req.query.eventId || "").trim();
+    if (!eventId) {
+      res.status(400).json({
+        status: "fail",
+        message: "eventId query parameter is required",
+      });
+      return;
+    }
+
+    const { EventEntryService } = await import("../events/event-entry.service");
+    const stats = await EventEntryService.getEventScannerStats(eventId);
+
+    res.status(200).json({
+      status: "success",
+      data: stats,
+    });
+  } catch (err: any) {
+    res.status(500).json({
+      status: "error",
+      message: err.message || "Failed to get event scanner stats",
+    });
+  }
+};
+

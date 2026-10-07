@@ -120,6 +120,7 @@ export function AdminScannerTab({ isAdmin }: { isAdmin: boolean }) {
 
   // Configuration & Gate State
   const [config, setConfig] = useState<ScannerConfigResponse["data"] | null>(null);
+  const [gateMode, setGateMode] = useState<"pass" | "cultural-12" | "cultural-11">("pass");
   const [selectedDay, setSelectedDay] = useState<number>(2); // Default to first active festival day (29 OCT 2026)
   const [selectedGate, setSelectedGate] = useState<string>("Gate 1 (Main Entrance)");
   const [customGate, setCustomGate] = useState<string>("");
@@ -240,11 +241,17 @@ export function AdminScannerTab({ isAdmin }: { isAdmin: boolean }) {
     activeGateRef.current = activeGate;
   }, [activeGate]);
 
+  const gateModeRef = useRef(gateMode);
+  useEffect(() => {
+    gateModeRef.current = gateMode;
+  }, [gateMode]);
+
   // Core scan execution handler
   const handleValidateScan = useCallback(
     async (tokenOrTicket: string) => {
       if (!tokenOrTicket || isProcessing || isCooldownRef.current) return;
 
+      const currentMode = gateModeRef.current || gateMode;
       const targetGate = activeGateRef.current || (selectedGate === "custom" ? customGate.trim() || "Custom Gate" : selectedGate);
       const targetDay = selectedDayRef.current || selectedDay;
 
@@ -252,45 +259,68 @@ export function AdminScannerTab({ isAdmin }: { isAdmin: boolean }) {
       isCooldownRef.current = true;
 
       try {
-        const res = await apiPost<{ status: string; data: ScanResult }>(
-          "/admin/passes/scan-entry",
-          {
-            tokenOrTicket: tokenOrTicket.trim(),
-            day: targetDay,
-            gate: targetGate,
-          }
-        );
+        if (currentMode === "cultural-12" || currentMode === "cultural-11") {
+          const res = await apiPost<{ status: string; data: any }>(
+            "/admin/event-scanner/scan",
+            {
+              tokenOrTicket: tokenOrTicket.trim(),
+              eventId: currentMode,
+              gate: targetGate,
+            }
+          );
 
-        const result = res.data;
-        setScanResult(result);
+          const result = res.data;
+          setScanResult(result);
 
-        if (result.status === "VALID") {
-          playAudioFeedback("success");
-          setTotalEntries((prev) => prev + 1);
-          // Prepend to recent list
-          if (result.holder && result.entry) {
-            setRecentEntries((prev) => [
-              {
-                id: result.entry!.id,
-                day: result.day,
-                enteredAt: new Date().toISOString(),
-                gate: result.entry!.gate,
-                scannedBy: result.entry!.scannedBy,
-                holder: {
-                  id: result.holder!.id,
-                  fullName: result.holder!.fullName,
-                  ticketNumber: result.holder!.ticketNumber,
-                  holderIndex: result.holder!.holderIndex,
-                  passNumber: result.holder!.passNumber,
-                },
-              },
-              ...prev.slice(0, 9),
-            ]);
+          if (result.status === "VALID") {
+            playAudioFeedback("success");
+            setTotalEntries((prev) => prev + 1);
+          } else if (result.status === "ALREADY_USED") {
+            playAudioFeedback("warning");
+          } else {
+            playAudioFeedback("error");
           }
-        } else if (result.status === "ALREADY_USED") {
-          playAudioFeedback("warning");
         } else {
-          playAudioFeedback("error");
+          const res = await apiPost<{ status: string; data: ScanResult }>(
+            "/admin/passes/scan-entry",
+            {
+              tokenOrTicket: tokenOrTicket.trim(),
+              day: targetDay,
+              gate: targetGate,
+            }
+          );
+
+          const result = res.data;
+          setScanResult(result);
+
+          if (result.status === "VALID") {
+            playAudioFeedback("success");
+            setTotalEntries((prev) => prev + 1);
+            // Prepend to recent list
+            if (result.holder && result.entry) {
+              setRecentEntries((prev) => [
+                {
+                  id: result.entry!.id,
+                  day: result.day,
+                  enteredAt: new Date().toISOString(),
+                  gate: result.entry!.gate,
+                  scannedBy: result.entry!.scannedBy,
+                  holder: {
+                    id: result.holder!.id,
+                    fullName: result.holder!.fullName,
+                    ticketNumber: result.holder!.ticketNumber,
+                    holderIndex: result.holder!.holderIndex,
+                    passNumber: result.holder!.passNumber,
+                  },
+                },
+                ...prev.slice(0, 9),
+              ]);
+            }
+          } else if (result.status === "ALREADY_USED") {
+            playAudioFeedback("warning");
+          } else {
+            playAudioFeedback("error");
+          }
         }
       } catch (err: any) {
         const targetDay = selectedDayRef.current || selectedDay;
@@ -310,7 +340,7 @@ export function AdminScannerTab({ isAdmin }: { isAdmin: boolean }) {
         }, 2500);
       }
     },
-    [isProcessing, selectedGate, customGate, selectedDay, playAudioFeedback, getDayDisplayName]
+    [isProcessing, gateMode, selectedGate, customGate, selectedDay, playAudioFeedback, getDayDisplayName]
   );
 
   // Manual ticket validation submit
@@ -436,60 +466,105 @@ export function AdminScannerTab({ isAdmin }: { isAdmin: boolean }) {
       <Card className="bg-[#140f26]/90 border border-white/[0.08] text-white">
         <CardContent className="p-4 sm:p-5">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-            {/* Festival Day Selector */}
+            {/* Gate Target / Mode Selector */}
             <div className="flex items-center gap-3">
-              <div className="p-2.5 rounded-xl bg-purple-500/10 border border-purple-500/20 text-purple-300">
-                <Calendar className="size-5" />
+              <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/20 text-amber-300">
+                <Ticket className="size-5" />
               </div>
               <div>
-                <span className="text-xs text-white/50 block font-medium">Active Festival Day:</span>
+                <span className="text-xs text-white/50 block font-medium">Scanning Target / Event:</span>
                 <div className="flex items-center gap-2 mt-1">
                   <Select
-                    value={String(selectedDay)}
-                    onValueChange={(val) => {
-                      const num = Number(val);
-                      selectedDayRef.current = num;
-                      setSelectedDay(num);
+                    value={gateMode}
+                    onValueChange={(val: "pass" | "cultural-12" | "cultural-11") => {
+                      setGateMode(val);
+                      setScanResult(null);
                     }}
                   >
-                    <SelectTrigger className="w-[180px] h-8 bg-white/[0.04] border-white/[0.1] text-xs font-semibold text-white">
-                      <SelectValue placeholder="Select Festival Day" />
+                    <SelectTrigger className="w-[200px] h-8 bg-white/[0.04] border-white/[0.1] text-xs font-semibold text-white">
+                      <SelectValue placeholder="Select Target" />
                     </SelectTrigger>
                     <SelectContent className="bg-[#1a1435] border-white/[0.1] text-white text-xs">
-                      {(config?.festivalDays || [
-                        { day: 1, name: "28 OCT 2026", isActive: false },
-                        { day: 2, name: "29 OCT 2026", isActive: true },
-                        { day: 3, name: "30 OCT 2026", isActive: true },
-                      ]).map((d) => (
-                        <SelectItem
-                          key={d.day}
-                          value={String(d.day)}
-                          className={d.isActive ? "text-emerald-300 font-medium" : "text-amber-300/80 font-medium"}
-                        >
-                          {d.name} {d.isActive ? "(Active)" : "(Inactive)"}
-                        </SelectItem>
-                      ))}
+                      <SelectItem value="pass" className="text-purple-300 font-medium">
+                        Festival Pass Gate
+                      </SelectItem>
+                      <SelectItem value="cultural-12" className="text-amber-300 font-medium">
+                        Standup Comedy (cultural-12)
+                      </SelectItem>
+                      <SelectItem value="cultural-11" className="text-cyan-300 font-medium">
+                        Magic Show (cultural-11)
+                      </SelectItem>
                     </SelectContent>
                   </Select>
-
-                  {(() => {
-                    const currentDayConfig = config?.festivalDays?.find((d) => d.day === selectedDay);
-                    const isActive = currentDayConfig ? currentDayConfig.isActive : selectedDay !== 1;
-                    return (
-                      <Badge
-                        className={`text-[10px] ${
-                          isActive
-                            ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
-                            : "bg-amber-500/15 text-amber-300 border-amber-500/30"
-                        }`}
-                      >
-                        {isActive ? "Active" : "Inactive"}
-                      </Badge>
-                    );
-                  })()}
+                  <Badge
+                    className={`text-[10px] ${
+                      gateMode === "pass"
+                        ? "bg-purple-500/15 text-purple-300 border-purple-500/30"
+                        : "bg-amber-500/15 text-amber-300 border-amber-500/30"
+                    }`}
+                  >
+                    {gateMode === "pass" ? "Pass Gate" : "Event Gate"}
+                  </Badge>
                 </div>
               </div>
             </div>
+
+            {/* Festival Day Selector (only relevant if Festival Pass mode) */}
+            {gateMode === "pass" && (
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-purple-500/10 border border-purple-500/20 text-purple-300">
+                  <Calendar className="size-5" />
+                </div>
+                <div>
+                  <span className="text-xs text-white/50 block font-medium">Active Festival Day:</span>
+                  <div className="flex items-center gap-2 mt-1">
+                    <Select
+                      value={String(selectedDay)}
+                      onValueChange={(val) => {
+                        const num = Number(val);
+                        selectedDayRef.current = num;
+                        setSelectedDay(num);
+                      }}
+                    >
+                      <SelectTrigger className="w-[180px] h-8 bg-white/[0.04] border-white/[0.1] text-xs font-semibold text-white">
+                        <SelectValue placeholder="Select Festival Day" />
+                      </SelectTrigger>
+                      <SelectContent className="bg-[#1a1435] border-white/[0.1] text-white text-xs">
+                        {(config?.festivalDays || [
+                          { day: 1, name: "28 OCT 2026", isActive: false },
+                          { day: 2, name: "29 OCT 2026", isActive: true },
+                          { day: 3, name: "30 OCT 2026", isActive: true },
+                        ]).map((d) => (
+                          <SelectItem
+                            key={d.day}
+                            value={String(d.day)}
+                            className={d.isActive ? "text-emerald-300 font-medium" : "text-amber-300/80 font-medium"}
+                          >
+                            {d.name} {d.isActive ? "(Active)" : "(Inactive)"}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+
+                    {(() => {
+                      const currentDayConfig = config?.festivalDays?.find((d) => d.day === selectedDay);
+                      const isActive = currentDayConfig ? currentDayConfig.isActive : selectedDay !== 1;
+                      return (
+                        <Badge
+                          className={`text-[10px] ${
+                            isActive
+                              ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                              : "bg-amber-500/15 text-amber-300 border-amber-500/30"
+                          }`}
+                        >
+                          {isActive ? "Active" : "Inactive"}
+                        </Badge>
+                      );
+                    })()}
+                  </div>
+                </div>
+              </div>
+            )}
 
             {/* Gate Identifier */}
             <div className="flex items-center gap-3">

@@ -21,6 +21,7 @@ export interface ScannerResultData {
     | "VALID"
     | "ALREADY_USED"
     | "INVALID"
+    | "INVALID_EVENT"
     | "INACTIVE"
     | "UNCONFIRMED"
     | "DAY_DISABLED"
@@ -38,6 +39,23 @@ export interface ScannerResultData {
     isActive?: boolean;
     orderStatus?: string;
   };
+  registration?: {
+    id?: string;
+    registrationNumber: string;
+    fullName: string;
+    email?: string;
+    eventId?: string;
+    eventName: string;
+    eventDate?: string;
+    status?: string;
+    isActive?: boolean;
+  };
+  targetEvent?: {
+    id?: string;
+    name: string;
+    date?: string;
+    venue?: string;
+  };
   day?: number;
   dayName?: string;
   gate?: string;
@@ -51,6 +69,7 @@ export interface ScannerResultData {
     enteredAt: string | Date;
     gate?: string | null;
     scannedBy?: string | null;
+    scannerId?: string | null;
   };
 }
 
@@ -196,6 +215,24 @@ export const ScannerResultCard: React.FC<ScannerResultCardProps> = ({
           progressBg: "bg-red-400",
         };
 
+      case "INVALID_EVENT":
+        return {
+          title: "INVALID EVENT",
+          badgeBanner: "✕ ENTRY DENIED — WRONG EVENT GATE",
+          badgePill: "DO NOT ADMIT",
+          subtitle: result.message || "This pass was registered for a different event.",
+          themeColor: "red",
+          headerBg: "bg-red-600",
+          headerBorder: "border-red-400",
+          headerText: "text-white",
+          cardBg: "bg-[#200b0f]",
+          cardBorder: "border-red-500",
+          iconBg: "bg-red-500/20 border border-red-400/40 text-red-400",
+          icon: <Ban className="size-16 sm:size-20 md:size-24 text-red-400 shrink-0" />,
+          buttonBg: "bg-red-600 hover:bg-red-500 active:bg-red-700 text-white",
+          progressBg: "bg-red-400",
+        };
+
       case "INACTIVE":
         return {
           title: "PASS INACTIVE",
@@ -335,8 +372,61 @@ export const ScannerResultCard: React.FC<ScannerResultCardProps> = ({
           </p>
         </div>
 
-        {/* 3. CREDENTIAL DETAILS (Holder, Pass, Ticket, Date) */}
-        {result.holder ? (
+        {/* 3. CREDENTIAL DETAILS (Event Registration OR Festival Pass Holder) */}
+        {result.registration ? (
+          <div className="w-full max-w-xl bg-black/50 border border-white/10 rounded-2xl p-4 sm:p-5 text-left space-y-3 mt-2 shadow-inner">
+            {/* Attendee Name Header */}
+            <div>
+              <span className="text-white/40 block text-[10px] sm:text-xs uppercase font-bold tracking-widest">
+                Attendee Name
+              </span>
+              <span className="text-xl sm:text-2xl md:text-3xl font-black text-white tracking-tight block truncate">
+                {result.registration.fullName}
+              </span>
+            </div>
+
+            {/* Grid of Event Pass Details */}
+            <div className="grid grid-cols-2 gap-3 pt-2 border-t border-white/10 text-xs sm:text-sm">
+              <div>
+                <span className="text-white/40 block text-[10px] uppercase font-bold tracking-wider">
+                  Event
+                </span>
+                <span className="text-amber-300 font-extrabold block truncate">
+                  {result.registration.eventName}
+                </span>
+              </div>
+
+              <div>
+                <span className="text-white/40 block text-[10px] uppercase font-bold tracking-wider">
+                  Registration No.
+                </span>
+                <span className="text-cyan-300 font-mono font-bold tracking-wider block select-all truncate">
+                  {result.registration.registrationNumber}
+                </span>
+              </div>
+
+              <div>
+                <span className="text-white/40 block text-[10px] uppercase font-bold tracking-wider">
+                  Event Date
+                </span>
+                <span className="text-white font-bold inline-flex items-center gap-1.5 truncate">
+                  <Calendar className="size-3 text-purple-400" />
+                  {result.registration.eventDate || result.targetEvent?.date || "Event Date"}
+                </span>
+              </div>
+
+              <div>
+                <span className="text-white/40 block text-[10px] uppercase font-bold tracking-wider">
+                  Gate / Venue
+                </span>
+                <span className="text-white/90 font-medium inline-flex items-center gap-1.5 truncate">
+                  <MapPin className="size-3 text-cyan-400" />
+                  {gateDisplay}
+                </span>
+              </div>
+            </div>
+          </div>
+        ) : result.holder ? (
           <div className="w-full max-w-xl bg-black/50 border border-white/10 rounded-2xl p-4 sm:p-5 text-left space-y-3 mt-2 shadow-inner">
             {/* Attendee Name Header */}
             <div>
@@ -390,13 +480,13 @@ export const ScannerResultCard: React.FC<ScannerResultCardProps> = ({
             </div>
           </div>
         ) : (
-          /* When holder not available (e.g. INVALID scan) */
+          /* When neither holder nor registration available (e.g. INVALID scan) */
           <div className="w-full max-w-xl bg-black/50 border border-white/10 rounded-2xl p-4 sm:p-5 text-center text-xs sm:text-sm text-white/70 space-y-1">
             <span className="font-mono text-white/90 font-bold block">
               {festivalDate} · {gateDisplay}
             </span>
             <p className="text-[11px] sm:text-xs text-white/50">
-              Pass identification failed. Please request a valid Euphoria 2026 Festival Pass QR or verify attendee manually.
+              {result.message || "Pass identification failed. Please verify attendee manually."}
             </p>
           </div>
         )}

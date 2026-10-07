@@ -247,7 +247,7 @@ export function PassPurchaseDetailModal({
                   <span className="text-xs text-white/50 block">Referred By</span>
                   <span className="text-xs text-euphoria-aqua font-medium flex items-center gap-1.5 mt-0.5">
                     <User className="size-3 text-euphoria-aqua/70 shrink-0" />
-                    {purchase.referenceType === "FACULTY" ? "Faculty" : "Other Student"} — {purchase.referenceName}
+                    {purchase.referenceType === "FACULTY" ? "Faculty" : "Student"} — {purchase.referenceName}
                   </span>
                 </div>
               )}

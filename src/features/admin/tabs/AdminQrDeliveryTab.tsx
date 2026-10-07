@@ -51,6 +51,7 @@ import { apiGet, apiPost } from "@/lib/api";
 import { toast } from "sonner";
 import type { AdminPassHolderItem, AdminPassHoldersResponse } from "@/types/admin";
 import { MobileFestivalPass } from "@/features/passes/components/MobileFestivalPass";
+import { AdminEventQrDeliverySection } from "@/features/admin/components/AdminEventQrDeliverySection";
 
 interface AdminQrDeliveryTabProps {
   isAdmin: boolean;
@@ -64,6 +65,9 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
       </div>
     );
   }
+
+  // ── Delivery Category Mode ──
+  const [deliveryCategory, setDeliveryCategory] = useState<"pass" | "event">("pass");
 
   // ── Search & Filter State ──
   const [search, setSearch] = useState("");
@@ -557,38 +561,69 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
             </Badge>
           </div>
           <p className="text-xs sm:text-sm text-white/60 mt-1">
-            Manage, verify, and resend Festival Pass QR credential emails to confirmed pass holders.
+            Manage, verify, and deliver QR credential passes for Festival Passes and Supported Festival Events.
           </p>
         </div>
 
         {/* Global Action: Refresh, Manual Send QR, Send QR to All */}
-        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={handleRefresh}
-            disabled={isLoading || isRefreshing}
-            className="cursor-pointer border-white/10 hover:bg-white/[0.08] text-white text-xs h-9 gap-1.5"
-          >
-            <RefreshCw className={`size-3.5 ${isRefreshing ? "animate-spin" : ""}`} />
-            Refresh
-          </Button>
+        {deliveryCategory === "pass" && (
+          <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleRefresh}
+              disabled={isLoading || isRefreshing}
+              className="cursor-pointer border-white/10 hover:bg-white/[0.08] text-white text-xs h-9 gap-1.5"
+            >
+              <RefreshCw className={`size-3.5 ${isRefreshing ? "animate-spin" : ""}`} />
+              Refresh
+            </Button>
 
-
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => setIsConfirmSendAllOpen(true)}
-            disabled={isLoading || summary.qrReadyCount === 0}
-            className="cursor-pointer bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-semibold text-xs h-9 shadow-lg shadow-purple-500/20 gap-1.5"
-          >
-            <Send className="size-3.5" />
-            Send QR to All ({summary.qrReadyCount})
-          </Button>
-        </div>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setIsConfirmSendAllOpen(true)}
+              disabled={isLoading || summary.qrReadyCount === 0}
+              className="cursor-pointer bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-semibold text-xs h-9 shadow-lg shadow-purple-500/20 gap-1.5"
+            >
+              <Send className="size-3.5" />
+              Send QR to All ({summary.qrReadyCount})
+            </Button>
+          </div>
+        )}
       </div>
 
+      {/* ── Top-Level Delivery Category Selector ── */}
+      <div className="flex items-center gap-2 p-1 bg-white/[0.04] border border-white/10 rounded-xl w-fit">
+        <button
+          type="button"
+          onClick={() => setDeliveryCategory("pass")}
+          className={`px-4 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+            deliveryCategory === "pass"
+              ? "bg-purple-600 text-white shadow-lg shadow-purple-600/25"
+              : "text-white/60 hover:text-white"
+          }`}
+        >
+          Festival Passes
+        </button>
+        <button
+          type="button"
+          onClick={() => setDeliveryCategory("event")}
+          className={`px-4 py-2 rounded-lg text-xs font-bold transition-all cursor-pointer ${
+            deliveryCategory === "event"
+              ? "bg-purple-600 text-white shadow-lg shadow-purple-600/25"
+              : "text-white/60 hover:text-white"
+          }`}
+        >
+          Event Passes (Standup Comedy & Magic Show)
+        </button>
+      </div>
+
+      {deliveryCategory === "event" ? (
+        <AdminEventQrDeliverySection />
+      ) : (
+        <>
       {/* ── Environment Safety Banner ── */}
       <div className="p-3.5 rounded-xl bg-purple-950/40 border border-purple-500/30 flex items-start gap-3">
         <ShieldCheck className="size-5 text-purple-400 shrink-0 mt-0.5" />
@@ -1745,6 +1780,8 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+        </>
+      )}
     </div>
   );
 }

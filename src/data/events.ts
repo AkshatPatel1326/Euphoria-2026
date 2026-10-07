@@ -1,4 +1,4 @@
-export type EventCategory = "cultural" | "literary-management" | "science-tech" | "sports" | "test";
+export type EventCategory = "cultural" | "literary-management" | "science-tech" | "sports" | "festival" | "test";
 
 export type RegistrationType = "individual" | "group";
 export type PaymentStatus = "pending" | "success" | "failed" | "cancelled";
@@ -123,9 +123,18 @@ export const categoryMeta: Record<
       "Competition, endurance, and strategy — where champions are made.",
     keywords: "Competition · Strength · Skill · Teamwork",
   },
+  festival: {
+    label: "Festival",
+    number: "05",
+    color: "#FF7A00",
+    gradient: "from-orange-600/40 via-amber-500/30 to-euphoria-dark",
+    accentGradient: "from-orange-500 via-amber-500 to-yellow-400",
+    description: "Special festival headliners and exclusive performances.",
+    keywords: "Festival · Comedy · Magic · Exclusive",
+  },
   test: {
     label: "Sandbox QA Test",
-    number: "05",
+    number: "06",
     color: "#F59E0B",
     gradient: "from-amber-900/40 via-yellow-600/20 to-euphoria-dark",
     accentGradient: "from-amber-500 via-yellow-500 to-amber-600",

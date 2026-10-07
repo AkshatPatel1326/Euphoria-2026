@@ -90,6 +90,16 @@ const categories = [
     keywords: "Competition · Strength · Skill · Teamwork",
     posterUrl: "/assets/Sport Category.jpg",
   },
+  {
+    id: "festival",
+    slug: "festival",
+    name: "Festival",
+    number: "05",
+    color: "#FF7A00",
+    description: "Special festival headliners and exclusive performances.",
+    keywords: "Festival · Comedy · Magic · Exclusive",
+    posterUrl: "/assets/Cultural Category.jpg",
+  },
 ];
 
 /* ═══════════════════════════════════════════════════════════════
@@ -400,7 +410,7 @@ const rawEvents: RawEvent[] = [
   {
     id: "cultural-11",
     name: "Magic Show — By Sagar Kumar",
-    category: "cultural",
+    category: "festival",
     description: "An enchanting live magic performance by Sagar Kumar celebrating illusion, wonder, and mystery.",
     poster: "/assets/Magic show.jpeg",
     fee: 49,
@@ -421,7 +431,7 @@ const rawEvents: RawEvent[] = [
   {
     id: "cultural-12",
     name: "Standup Comedy — By Pankaj Upadhyay",
-    category: "cultural",
+    category: "festival",
     description: "A high-energy live standup comedy performance by Pankaj Upadhyay bringing humor and joy to Euphoria.",
     poster: "/assets/Standup Comedy.jpeg",
     fee: 199,

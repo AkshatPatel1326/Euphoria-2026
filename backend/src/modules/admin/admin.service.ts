@@ -10,6 +10,9 @@ import {
 import { HttpError } from "../../lib/errors";
 import { PassQrService } from "../passes/pass-qr.service";
 import { PassQrEmailService } from "../passes/pass-qr-email.service";
+import { EventQrService, isEventQrSupported, EVENT_QR_SUPPORTED_IDS } from "../events/event-qr.service";
+import { EventQrEmailService } from "../events/event-qr-email.service";
+import { EventEntryService } from "../events/event-entry.service";
 import { isQrEmailDeliveryEnabled } from "../../config/qrEmailConfig";
 import {
   buildUnifiedRegistrationStatusFilter,
@@ -111,23 +114,46 @@ export class AdminService {
     });
 
     // Pass metrics and global revenue (Admin-only)
-    let totalPassPurchases = 0;
-    let passesConfirmed = 0;
-    let passesPending = 0;
-    let passesFailedCancelled = 0;
+    let totalPassPurchases = 0; // Canonical Total Passes = SUM(quantity)
+    let totalPassOrders = 0; // Total Orders = COUNT(id)
+    let passesConfirmed = 0; // Confirmed Passes = SUM(quantity)
+    let passesPending = 0; // Pending Passes = SUM(quantity)
+    let passesFailedCancelled = 0; // Failed/Cancelled Passes = SUM(quantity)
+    let ordersConfirmed = 0;
+    let ordersPending = 0;
+    let ordersFailedCancelled = 0;
     let recentPassPurchases: PassPurchaseDetail[] = [];
     let totalRevenue = 0;
 
     if (isAdmin) {
       const [
-        totalPasses,
-        pConfirmed,
-        pPending,
-        pFailedCancelled,
+        totalOrders,
+        totalPassesSum,
+        confirmedPassesSum,
+        pendingPassesSum,
+        failedCancelledPassesSum,
+        confirmedOrdersCount,
+        pendingOrdersCount,
+        failedCancelledOrdersCount,
         recentPasses,
         revenueSum,
       ] = await Promise.all([
         prisma.passPurchase.count(),
+        prisma.passPurchase.aggregate({
+          _sum: { quantity: true },
+        }),
+        prisma.passPurchase.aggregate({
+          where: buildUnifiedPassStatusFilter("CONFIRMED") || {},
+          _sum: { quantity: true },
+        }),
+        prisma.passPurchase.aggregate({
+          where: buildUnifiedPassStatusFilter("PENDING") || {},
+          _sum: { quantity: true },
+        }),
+        prisma.passPurchase.aggregate({
+          where: buildUnifiedPassStatusFilter("FAILED_CANCELLED") || {},
+          _sum: { quantity: true },
+        }),
         prisma.passPurchase.count({
           where: buildUnifiedPassStatusFilter("CONFIRMED") || {},
         }),
@@ -148,10 +174,14 @@ export class AdminService {
         }),
       ]);
 
-      totalPassPurchases = totalPasses;
-      passesConfirmed = pConfirmed;
-      passesPending = pPending;
-      passesFailedCancelled = pFailedCancelled;
+      totalPassOrders = totalOrders;
+      totalPassPurchases = totalPassesSum._sum?.quantity || 0;
+      passesConfirmed = confirmedPassesSum._sum?.quantity || 0;
+      passesPending = pendingPassesSum._sum?.quantity || 0;
+      passesFailedCancelled = failedCancelledPassesSum._sum?.quantity || 0;
+      ordersConfirmed = confirmedOrdersCount;
+      ordersPending = pendingOrdersCount;
+      ordersFailedCancelled = failedCancelledOrdersCount;
       recentPassPurchases = recentPasses.map((p) => this.sanitizePurchase(p)) as unknown as PassPurchaseDetail[];
       totalRevenue = revenueSum._sum.amount || 0;
     } else {
@@ -178,11 +208,20 @@ export class AdminService {
         rejected: 0,
       },
       totalPassPurchases,
+      totalPassOrders,
+      totalPasses: totalPassPurchases,
       passesByStatus: {
         confirmed: passesConfirmed,
         pending: passesPending,
         failedCancelled: passesFailedCancelled,
         cancelled: passesFailedCancelled,
+        rejected: 0,
+      },
+      ordersByStatus: {
+        confirmed: ordersConfirmed,
+        pending: ordersPending,
+        failedCancelled: ordersFailedCancelled,
+        cancelled: ordersFailedCancelled,
         rejected: 0,
       },
       totalRevenue,
@@ -1386,5 +1425,233 @@ export class AdminService {
         };
       }),
     };
+  }
+
+  /* ═══════════════════════════════════════════════════════════════
+     EVENT QR DELIVERY & ENTRY MANAGEMENT (Standup & Magic Show)
+     ═══════════════════════════════════════════════════════════════ */
+
+  /**
+   * Retrieves paginated, searchable registrations for Standup Comedy & Magic Show
+   * with QR availability and entry status.
+   */
+  public static async getEventRegistrationsForQr(
+    currentUser: JwtUserPayload,
+    query: {
+      page?: number;
+      limit?: number;
+      search?: string;
+      eventId?: string;
+      status?: string;
+    }
+  ) {
+    if (currentUser.role !== Role.ADMIN && currentUser.role !== Role.ORGANIZER) {
+      throw new HttpError("Access denied. Admin or Organizer privileges required.", 403);
+    }
+
+    const page = Math.max(1, Number(query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(query.limit) || 25));
+    const skip = (page - 1) * limit;
+
+    // Filter restricted strictly to supported events
+    let targetEventIds: string[] = [...EVENT_QR_SUPPORTED_IDS];
+    if (query.eventId && query.eventId.trim()) {
+      const cleanEventId = query.eventId.trim();
+      if (isEventQrSupported(cleanEventId)) {
+        targetEventIds = [cleanEventId];
+      }
+    }
+
+    const where: Prisma.RegistrationWhereInput = {
+      eventId: { in: targetEventIds },
+    };
+
+    if (query.status && query.status.trim()) {
+      const s = query.status.trim().toUpperCase();
+      if (["CONFIRMED", "PENDING", "CANCELLED", "REJECTED"].includes(s)) {
+        where.status = s as RegistrationStatus;
+      }
+    }
+
+    if (query.search && query.search.trim()) {
+      const search = query.search.trim();
+      where.OR = [
+        { registrationNumber: { contains: search, mode: "insensitive" } },
+        { fullName: { contains: search, mode: "insensitive" } },
+        { email: { contains: search, mode: "insensitive" } },
+        { phone: { contains: search, mode: "insensitive" } },
+      ];
+    }
+
+    const [items, total, standupCount, magicCount, confirmedCount, withQrCount, enteredCount] =
+      await Promise.all([
+        prisma.registration.findMany({
+          where,
+          skip,
+          take: limit,
+          orderBy: { createdAt: "desc" },
+          include: {
+            event: { select: { id: true, name: true, date: true, time: true, venue: true } },
+            payment: { select: { id: true, amount: true, status: true, transactionId: true } },
+            eventEntry: { select: { id: true, enteredAt: true, gate: true, scannedBy: true } },
+          },
+        }),
+        prisma.registration.count({ where }),
+        prisma.registration.count({ where: { eventId: "cultural-12" } }),
+        prisma.registration.count({ where: { eventId: "cultural-11" } }),
+        prisma.registration.count({ where: { eventId: { in: targetEventIds }, status: RegistrationStatus.CONFIRMED } }),
+        prisma.registration.count({ where: { eventId: { in: targetEventIds }, qrToken: { not: null } } }),
+        prisma.eventEntry.count({ where: { eventId: { in: targetEventIds } } }),
+      ]);
+
+    const sanitizedItems = items.map((r) => {
+      const isValidEmail = EventQrEmailService.isValidEmail(r.email);
+      const hasQr = Boolean(r.qrToken);
+      const isQrReady = Boolean(hasQr && r.isActive && r.status === RegistrationStatus.CONFIRMED && isValidEmail);
+
+      return {
+        id: r.id,
+        registrationNumber: r.registrationNumber,
+        fullName: r.fullName,
+        email: r.email,
+        phone: r.phone,
+        participantCategory: r.participantCategory,
+        collegeName: r.collegeName,
+        status: r.status,
+        isActive: r.isActive,
+        eventId: r.eventId,
+        eventName: r.event?.name || "Festival Event",
+        eventDate: r.event?.date || "",
+        eventTime: r.event?.time || "",
+        eventVenue: r.event?.venue || "",
+        hasQr,
+        isQrReady,
+        isValidEmail,
+        hasEntered: Boolean(r.eventEntry),
+        enteredAt: r.eventEntry?.enteredAt || null,
+        entryGate: r.eventEntry?.gate || null,
+        scannedBy: r.eventEntry?.scannedBy || null,
+        paymentStatus: r.payment?.status || null,
+        createdAt: r.createdAt,
+      };
+    });
+
+    return {
+      items: sanitizedItems,
+      pagination: {
+        page,
+        limit,
+        total,
+        totalPages: Math.ceil(total / limit) || 1,
+      },
+      stats: {
+        totalRegistrations: total,
+        standupCount,
+        magicCount,
+        confirmedCount,
+        withQrCount,
+        enteredCount,
+      },
+    };
+  }
+
+  /**
+   * Retrieves rendered QR code for an event registration.
+   */
+  public static async getEventRegistrationQr(
+    registrationId: string,
+    currentUser: JwtUserPayload
+  ) {
+    if (currentUser.role !== Role.ADMIN && currentUser.role !== Role.ORGANIZER) {
+      throw new HttpError("Access denied. Admin or Organizer privileges required.", 403);
+    }
+    return await EventQrService.getEventRegistrationQr(registrationId);
+  }
+
+  /**
+   * Dispatches individual Event QR email.
+   */
+  public static async sendEventRegistrationQr(
+    registrationId: string,
+    currentUser: JwtUserPayload,
+    options?: {
+      customRecipientEmail?: string;
+      isResend?: boolean;
+    }
+  ) {
+    if (currentUser.role !== Role.ADMIN) {
+      throw new HttpError("Access denied. Admin privileges required.", 403);
+    }
+    return await EventQrEmailService.deliverEventRegistrationQrEmail(registrationId, options);
+  }
+
+  /**
+   * Dispatches bulk Event QR emails for Standup Comedy, Magic Show, or both.
+   */
+  public static async bulkSendEventQr(
+    currentUser: JwtUserPayload,
+    options?: {
+      eventIds?: string[];
+    }
+  ) {
+    if (currentUser.role !== Role.ADMIN) {
+      throw new HttpError("Access denied. Admin privileges required.", 403);
+    }
+    return await EventQrEmailService.deliverBulkEventQrEmails(options?.eventIds);
+  }
+
+  /**
+   * Runs idempotent backfill for existing confirmed registrations.
+   */
+  public static async backfillEventQr(
+    currentUser: JwtUserPayload,
+    options?: {
+      eventIds?: string[];
+    }
+  ) {
+    if (currentUser.role !== Role.ADMIN) {
+      throw new HttpError("Access denied. Admin privileges required.", 403);
+    }
+    return await EventQrService.backfillEventQrTokens(options?.eventIds);
+  }
+
+  /**
+   * Validates and records event entry for Admin Scanner.
+   */
+  public static async scanEventTicket(
+    currentUser: JwtUserPayload,
+    params: {
+      tokenOrTicket: string;
+      eventId: string;
+      gate?: string;
+    }
+  ) {
+    if (currentUser.role !== Role.ADMIN && currentUser.role !== Role.ORGANIZER) {
+      throw new HttpError("Access denied. Admin or Organizer privileges required.", 403);
+    }
+    return await EventEntryService.validateAndRecordEntry({
+      tokenOrTicket: params.tokenOrTicket,
+      eventId: params.eventId,
+      gate: params.gate,
+      scannerUser: {
+        id: currentUser.id,
+        email: currentUser.email,
+        name: currentUser.email.split("@")[0],
+        role: currentUser.role,
+      },
+    });
+  }
+
+  /**
+   * Retrieves entry statistics for an event gate.
+   */
+  public static async getEventScannerStats(
+    currentUser: JwtUserPayload,
+    eventId: string
+  ) {
+    if (currentUser.role !== Role.ADMIN && currentUser.role !== Role.ORGANIZER) {
+      throw new HttpError("Access denied. Admin or Organizer privileges required.", 403);
+    }
+    return await EventEntryService.getEventScannerStats(eventId);
   }
 }

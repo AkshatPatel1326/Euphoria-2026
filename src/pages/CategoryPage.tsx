@@ -20,6 +20,7 @@ import {
 } from "@/lib/event-slugs";
 
 const validCategories: EventCategory[] = [
+  "festival",
   "cultural",
   "literary-management",
   "science-tech",
@@ -29,6 +30,7 @@ const validCategories: EventCategory[] = [
 
 /* Category poster images for the hero background */
 const categoryPosters: Record<EventCategory, string> = {
+  festival: "/assets/Cultural Category.jpg",
   cultural: "/assets/Cultural Category.jpg",
   "literary-management": "/assets/Literary & Management Category.jpg",
   "science-tech": "/assets/Science & Technology Category.jpg",
@@ -55,6 +57,11 @@ const categoryTitles: Record<
   EventCategory,
   { line1: string; line2: string; fontClass: string }
 > = {
+  festival: {
+    line1: "FESTIVAL",
+    line2: "HEADLINERS",
+    fontClass: "text-[clamp(2rem,8vw,6rem)]",
+  },
   cultural: {
     line1: "CULTURAL",
     line2: "EVENTS",

@@ -12,6 +12,7 @@ export const VALID_CATEGORIES: EventCategory[] = [
   "literary-management",
   "science-tech",
   "sports",
+  "festival",
 ];
 
 const CATEGORY_ALIASES: Record<string, EventCategory> = {
@@ -23,6 +24,7 @@ const CATEGORY_ALIASES: Record<string, EventCategory> = {
   "science-and-technology": "science-tech",
   sports: "sports",
   sport: "sports",
+  festival: "festival",
 };
 
 /**
@@ -33,7 +35,7 @@ export const EXTRA_FALLBACK_EVENTS: EuphoriaEvent[] = [
   {
     id: "cultural-11",
     name: "Magic Show — By Sagar Kumar",
-    category: "cultural",
+    category: "festival",
     description:
       "An enchanting live magic performance by Sagar Kumar celebrating illusion, wonder, and mystery.",
     poster: "/assets/Magic show.jpeg",
@@ -54,7 +56,7 @@ export const EXTRA_FALLBACK_EVENTS: EuphoriaEvent[] = [
   {
     id: "cultural-12",
     name: "Standup Comedy — By Pankaj Upadhyay",
-    category: "cultural",
+    category: "festival",
     description:
       "A high-energy live standup comedy performance by Pankaj Upadhyay bringing humor and joy to Euphoria.",
     poster: "/assets/Standup Comedy.jpeg",
