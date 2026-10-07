@@ -203,9 +203,7 @@ export class EventService {
           select: {
             registrations: {
               where: {
-                status: {
-                  in: [RegistrationStatus.CONFIRMED, RegistrationStatus.PENDING],
-                },
+                status: RegistrationStatus.CONFIRMED,
               },
             },
           },
@@ -261,9 +259,7 @@ export class EventService {
           select: {
             registrations: {
               where: {
-                status: {
-                  in: [RegistrationStatus.CONFIRMED, RegistrationStatus.PENDING],
-                },
+                status: RegistrationStatus.CONFIRMED,
               },
             },
           },
@@ -584,9 +580,7 @@ export class EventService {
             select: {
               registrations: {
                 where: {
-                  status: {
-                    in: [RegistrationStatus.CONFIRMED, RegistrationStatus.PENDING],
-                  },
+                  status: RegistrationStatus.CONFIRMED,
                 },
               },
             },

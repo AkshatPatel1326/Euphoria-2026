@@ -624,19 +624,6 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
         <AdminEventQrDeliverySection />
       ) : (
         <>
-      {/* ── Environment Safety Banner ── */}
-      <div className="p-3.5 rounded-xl bg-purple-950/40 border border-purple-500/30 flex items-start gap-3">
-        <ShieldCheck className="size-5 text-purple-400 shrink-0 mt-0.5" />
-        <div className="space-y-0.5 text-xs">
-          <span className="font-bold text-purple-200">
-            Email Delivery Infrastructure: Simulation Mode Active
-          </span>
-          <p className="text-purple-300/80 leading-relaxed">
-            Real SMTP delivery is safely disabled (<code className="font-mono text-purple-200">QR_PASS_EMAIL_ENABLED=false</code>).
-            All individual and bulk Send actions generate full visual delivery previews and validation logs without emailing actual attendees.
-          </p>
-        </div>
-      </div>
 
       {/* ── Delivery KPI Metrics ── */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
@@ -1128,7 +1115,7 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
                       {sessionSent ? (
                         <div className="space-y-0.5">
                           <span className="text-[11px] font-semibold text-purple-300 bg-purple-500/10 border border-purple-500/20 px-2 py-0.5 rounded inline-block">
-                            Sent (Simulated)
+                            Sent
                           </span>
                           <span className="text-[9px] text-white/40 block">
                             {sessionSent.timestamp.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
@@ -1454,11 +1441,11 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
             <div className="p-3 rounded-xl bg-purple-950/40 border border-purple-500/30 flex items-start gap-2.5">
               <ShieldCheck className="size-4 text-purple-400 shrink-0 mt-0.5" />
               <p className="text-purple-300/80 leading-relaxed">
-                One failed email will not interrupt the remaining batch. Real email delivery is disabled in development (Simulation mode).
+                One failed email will not interrupt the remaining batch. QR emails will be sent to the selected pass holders using their existing QR codes.
               </p>
             </div>
             <p className="text-white/70">
-              Proceed with bulk delivery preview for these <strong>{selectedHolderIds.size}</strong> pass holders?
+              Proceed with sending QR emails to these <strong>{selectedHolderIds.size}</strong> pass holders?
             </p>
           </div>
 
@@ -1486,7 +1473,7 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
               ) : (
                 <>
                   <Send className="size-3.5" />
-                  Continue & Send ({selectedHolderIds.size})
+                  Send QR Emails ({selectedHolderIds.size})
                 </>
               )}
             </Button>
