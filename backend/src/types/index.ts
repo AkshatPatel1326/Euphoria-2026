@@ -216,6 +216,7 @@ export interface UpdateEventRegistrationStatusInput {
 }
 
 export interface UpdateEventContentInput {
+  slug?: string | null;
   name?: string;
   description?: string;
   posterUrl?: string | null;

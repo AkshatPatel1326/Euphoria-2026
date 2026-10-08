@@ -1,4 +1,5 @@
 import express, { type Application, type Request, type Response } from "express";
+import path from "path";
 import cors from "cors";
 import helmet from "helmet";
 import routes from "./routes";
@@ -116,6 +117,11 @@ app.get("/", (_req: Request, res: Response) => {
     },
   });
 });
+
+// Serve persistent uploads statically (posters, banners)
+const uploadsDirectory = path.resolve(process.cwd(), "uploads");
+app.use("/api/uploads", express.static(uploadsDirectory));
+app.use("/uploads", express.static(uploadsDirectory));
 
 // Central API Routes
 app.use("/api", routes);

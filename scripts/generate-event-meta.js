@@ -252,7 +252,7 @@ export async function generateEventMeta() {
       event.description && event.description.trim()
         ? event.description.trim()
         : DEFAULT_DESCRIPTION;
-    const absoluteImage = toAbsoluteImageUrl(event.poster);
+    const absoluteImage = toAbsoluteImageUrl(event.posterUrl || event.poster);
 
     const metaBlock = buildMetaBlock({
       title: titleText,

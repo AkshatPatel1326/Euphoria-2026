@@ -254,3 +254,35 @@ export const deleteEventOptionHandler = async (
   }
 };
 
+/**
+ * Controller uploading a poster image for an event
+ * POST /api/events/:id/poster
+ */
+export const uploadEventPosterHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      throw new HttpError("Authentication required", 401);
+    }
+    const id = req.params.id as string;
+    const { image, fileName } = req.body;
+
+    if (!image || typeof image !== "string") {
+      throw new HttpError("Field 'image' (Base64 Data URI) is required", 400);
+    }
+
+    const result = await EventService.uploadPoster(id, image, fileName, req.user);
+
+    res.status(200).json({
+      status: "success",
+      message: "Event poster uploaded successfully",
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+

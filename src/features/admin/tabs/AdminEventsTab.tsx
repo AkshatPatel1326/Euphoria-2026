@@ -1,7 +1,8 @@
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { apiPatch, apiGet, apiPost, apiDelete } from "@/lib/api";
 import type { AdminEvent, Category, CoordinatorItem, EventOption } from "@/types/admin";
 import { deriveDayFromDate, parseCoordinatorString } from "@/hooks/use-events";
+import { toEventSlug } from "@/lib/event-slugs";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -54,6 +55,8 @@ import {
   Plus,
   Trash2,
   Layers,
+  Upload,
+  Link as LinkIcon,
 } from "lucide-react";
 
 interface AdminEventsTabProps {
@@ -131,6 +134,7 @@ export function AdminEventsTab({
 
   // Form fields state
   const [title, setTitle] = useState<string>("");
+  const [slug, setSlug] = useState<string>("");
   const [subtitle, setSubtitle] = useState<string>("");
   const [stage, setStage] = useState<string>("");
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>("");
@@ -155,6 +159,8 @@ export function AdminEventsTab({
   const [limitInput, setLimitInput] = useState<string>("");
 
   const [posterUrl, setPosterUrl] = useState<string>("");
+  const [isUploadingPoster, setIsUploadingPoster] = useState<boolean>(false);
+  const posterFileInputRef = useRef<HTMLInputElement>(null);
   const [rulebookUrl, setRulebookUrl] = useState<string>("");
 
   // Dynamic coordinator states
@@ -376,6 +382,7 @@ export function AdminEventsTab({
     }
 
     setPosterUrl(event.posterUrl || "");
+    setSlug(event.slug || "");
     setRulebookUrl(event.rules || "");
 
     setAllowMultipleOptions(event.allowMultipleOptions ?? false);
@@ -415,9 +422,63 @@ export function AdminEventsTab({
     }
   };
 
+  // Upload new event poster file
+  const handlePosterFileSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!editingEvent || !e.target.files || e.target.files.length === 0) return;
+    const file = e.target.files[0];
+
+    const validTypes = ["image/jpeg", "image/png", "image/webp", "image/svg+xml"];
+    if (!validTypes.includes(file.type)) {
+      toast.error("Invalid image type. Please select a JPEG, PNG, WebP, or SVG file.");
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error(`File size exceeds 5MB limit (${(file.size / (1024 * 1024)).toFixed(2)}MB)`);
+      return;
+    }
+
+    setIsUploadingPoster(true);
+    try {
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const dataUrl = reader.result as string;
+          const res = await apiPost<{
+            status: string;
+            message: string;
+            data: { posterUrl: string; event: AdminEvent };
+          }>(`/events/${editingEvent.id}/poster`, {
+            image: dataUrl,
+            fileName: file.name,
+          });
+
+          setPosterUrl(res.data.posterUrl);
+          toast.success("Poster image uploaded and saved successfully!");
+          onEventUpdated(res.data.event);
+        } catch (err: any) {
+          toast.error(err.message || "Failed to upload poster image");
+        } finally {
+          setIsUploadingPoster(false);
+          if (posterFileInputRef.current) {
+            posterFileInputRef.current.value = "";
+          }
+        }
+      };
+      reader.onerror = () => {
+        toast.error("Failed to read image file");
+        setIsUploadingPoster(false);
+      };
+      reader.readAsDataURL(file);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to initiate poster upload");
+      setIsUploadingPoster(false);
+    }
+  };
+
   // Close CMS modal
   const handleCloseEdit = () => {
-    if (isSaving) return;
+    if (isSaving || isUploadingPoster) return;
     setEditingEvent(null);
   };
 
@@ -515,6 +576,7 @@ export function AdminEventsTab({
     try {
       const payload = {
         name: title.trim(),
+        slug: slug.trim() || undefined,
         description: description.trim(),
         categoryId: selectedCategoryId,
         eventFamily: subtitle.trim() || null,
@@ -893,6 +955,27 @@ export function AdminEventsTab({
                     onChange={(e) => setTitle(e.target.value)}
                     className="bg-black/30 border-white/15 text-white text-xs h-9"
                   />
+                </div>
+
+                <div className="space-y-1 md:col-span-2">
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-semibold text-white/70 flex items-center gap-1.5">
+                      <LinkIcon className="size-3.5 text-euphoria-aqua" />
+                      Canonical Public Slug / URL
+                    </label>
+                    <span className="text-[11px] font-mono text-euphoria-aqua/70 truncate max-w-[280px]">
+                      /events/{slug.trim() || toEventSlug(title)}
+                    </span>
+                  </div>
+                  <Input
+                    placeholder="e.g. bgmi-powered-by-krafton-open-qualifiers"
+                    value={slug}
+                    onChange={(e) => setSlug(e.target.value)}
+                    className="bg-black/30 border-white/15 text-white font-mono text-xs h-9"
+                  />
+                  <p className="text-[11px] text-white/40">
+                    Determines public shareable URL and Open Graph metadata. Leave blank to auto-derive from title.
+                  </p>
                 </div>
 
                 <div className="space-y-1">
@@ -1466,8 +1549,11 @@ export function AdminEventsTab({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {/* Poster */}
                 <div className="space-y-2">
-                  <label className="text-xs font-semibold text-white/70 flex items-center justify-between">
-                    <span>Event Poster URL / Path</span>
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-semibold text-white/70 flex items-center gap-1.5">
+                      <ImageIcon className="size-3.5 text-euphoria-aqua" />
+                      Event Poster Image
+                    </label>
                     {posterUrl && (
                       <a
                         href={posterUrl}
@@ -1478,15 +1564,50 @@ export function AdminEventsTab({
                         Preview original <ExternalLink className="size-2.5" />
                       </a>
                     )}
-                  </label>
+                  </div>
+
+                  {/* Upload button & hidden file input */}
+                  <input
+                    type="file"
+                    ref={posterFileInputRef}
+                    onChange={handlePosterFileSelect}
+                    accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                    className="hidden"
+                  />
+
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={isUploadingPoster}
+                      onClick={() => posterFileInputRef.current?.click()}
+                      className="bg-euphoria-aqua/10 hover:bg-euphoria-aqua/20 text-euphoria-aqua border-euphoria-aqua/30 text-xs h-8 gap-1.5 cursor-pointer"
+                    >
+                      {isUploadingPoster ? (
+                        <>
+                          <Loader2 className="size-3.5 animate-spin" />
+                          Uploading...
+                        </>
+                      ) : (
+                        <>
+                          <Upload className="size-3.5" />
+                          Upload New Poster
+                        </>
+                      )}
+                    </Button>
+                    <span className="text-[11px] text-white/40">PNG, JPG, WebP (max 5MB)</span>
+                  </div>
+
                   <Input
-                    placeholder="e.g. /assets/Fashion Fiesta.jpeg or https://..."
+                    placeholder="e.g. /assets/Fashion Fiesta.jpeg or /api/uploads/posters/..."
                     value={posterUrl}
                     onChange={(e) => setPosterUrl(e.target.value)}
-                    className="bg-black/30 border-white/15 text-white text-xs h-9"
+                    className="bg-black/30 border-white/15 text-white text-xs h-9 font-mono"
                   />
+
                   {posterUrl && (
-                    <div className="w-24 h-32 rounded-lg border border-white/10 overflow-hidden bg-black/40 flex items-center justify-center">
+                    <div className="w-24 h-32 rounded-lg border border-white/10 overflow-hidden bg-black/40 flex items-center justify-center relative group">
                       <img
                         src={posterUrl}
                         alt="Poster preview"

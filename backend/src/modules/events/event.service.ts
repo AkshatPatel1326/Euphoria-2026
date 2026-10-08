@@ -1,4 +1,7 @@
+import fs from "fs";
+import path from "path";
 import { prisma } from "../../lib/prisma";
+import { toEventSlug } from "../../lib/slug";
 import {
   EventStatus,
   RegistrationStatus,
@@ -326,12 +329,14 @@ export class EventService {
       const lockedEvents = await tx.$queryRaw<
         Array<{
           id: string;
+          name: string;
+          slug: string | null;
           organizerId: string | null;
           minTeamSize: number;
           maxTeamSize: number;
         }>
       >`
-        SELECT id, "organizerId", "minTeamSize", "maxTeamSize"
+        SELECT id, name, slug, "organizerId", "minTeamSize", "maxTeamSize"
         FROM "Event"
         WHERE id = ${trimmedId}
         FOR UPDATE
@@ -357,6 +362,33 @@ export class EventService {
 
       // 3. Build update payload with strict validation
       const updateData: Prisma.EventUpdateInput = {};
+
+      // Slug Management
+      if (params.slug !== undefined) {
+        if (params.slug === null || params.slug.trim() === "") {
+          const fallbackName = params.name ? params.name.trim() : lockedEvent.name;
+          const autoSlug = toEventSlug(fallbackName);
+          const collision = await tx.event.findFirst({
+            where: { slug: autoSlug, id: { not: trimmedId } },
+          });
+          if (collision) {
+            throw new HttpError(`Derived slug '${autoSlug}' conflicts with event '${collision.name}' (${collision.id})`, 400);
+          }
+          updateData.slug = autoSlug;
+        } else {
+          const cleanSlug = toEventSlug(params.slug);
+          if (!cleanSlug) {
+            throw new HttpError("Provided event slug is invalid", 400);
+          }
+          const collision = await tx.event.findFirst({
+            where: { slug: cleanSlug, id: { not: trimmedId } },
+          });
+          if (collision) {
+            throw new HttpError(`Slug '${cleanSlug}' is already in use by event '${collision.name}' (${collision.id})`, 400);
+          }
+          updateData.slug = cleanSlug;
+        }
+      }
 
       // Basic Information
       if (params.name !== undefined) {
@@ -759,6 +791,123 @@ export class EventService {
     });
 
     return { success: true };
+  }
+
+  /**
+   * Uploads and persistently stores an event poster image (JPEG, PNG, WebP, SVG, max 5MB).
+   * RBAC: ADMIN or assigned ORGANIZER.
+   */
+  public static async uploadPoster(
+    eventId: string,
+    imageBase64: string,
+    originalFileName?: string,
+    user?: JwtUserPayload
+  ): Promise<{ posterUrl: string; event: EventDetail }> {
+    if (!eventId || !eventId.trim()) {
+      throw new HttpError("Event ID is required", 400);
+    }
+    const trimmedId = eventId.trim();
+
+    const existingEvent = await prisma.event.findUnique({
+      where: { id: trimmedId },
+      include: { category: true },
+    });
+    if (!existingEvent) {
+      throw new HttpError(`Event with ID '${trimmedId}' not found`, 404);
+    }
+
+    if (user && user.role !== Role.ADMIN) {
+      if (user.role !== Role.ORGANIZER || existingEvent.organizerId !== user.id) {
+        throw new HttpError("You are not authorized to update this event's poster", 403);
+      }
+    }
+
+    if (!imageBase64 || typeof imageBase64 !== "string") {
+      throw new HttpError("Image data is required", 400);
+    }
+
+    // Match Base64 Data URI: data:image/(jpeg|jpg|png|webp|svg+xml);base64,...
+    const matches = imageBase64.match(/^data:image\/([a-zA-Z0-9+]+);base64,(.+)$/);
+    let rawBase64 = imageBase64;
+    let ext = "jpg";
+
+    if (matches && matches.length === 3) {
+      const mimeType = matches[1].toLowerCase();
+      if (mimeType === "jpeg" || mimeType === "jpg") ext = "jpg";
+      else if (mimeType === "png") ext = "png";
+      else if (mimeType === "webp") ext = "webp";
+      else if (mimeType === "svg+xml" || mimeType === "svg") ext = "svg";
+      else {
+        throw new HttpError("Unsupported image format. Allowed formats: JPEG, PNG, WebP, SVG", 400);
+      }
+      rawBase64 = matches[2];
+    } else if (originalFileName) {
+      const extMatch = originalFileName.match(/\.([a-zA-Z0-9]+)$/);
+      if (extMatch) {
+        const fileExt = extMatch[1].toLowerCase();
+        if (["jpg", "jpeg", "png", "webp", "svg"].includes(fileExt)) {
+          ext = fileExt === "jpeg" ? "jpg" : fileExt;
+        }
+      }
+    }
+
+    const buffer = Buffer.from(rawBase64, "base64");
+    if (!buffer || buffer.length === 0) {
+      throw new HttpError("Invalid image payload", 400);
+    }
+
+    // Enforce 5MB limit
+    const MAX_SIZE_BYTES = 5 * 1024 * 1024;
+    if (buffer.length > MAX_SIZE_BYTES) {
+      throw new HttpError(
+        `Image file size exceeds maximum limit of 5MB (Received ${(buffer.length / (1024 * 1024)).toFixed(2)}MB)`,
+        400
+      );
+    }
+
+    // Persistent storage directory: uploads/posters/
+    const uploadsDir = path.resolve(process.cwd(), "uploads", "posters");
+    fs.mkdirSync(uploadsDir, { recursive: true });
+
+    const safeSlug = existingEvent.slug || toEventSlug(existingEvent.name) || existingEvent.id;
+    const fileName = `poster-${safeSlug}-${Date.now()}.${ext}`;
+    const filePath = path.join(uploadsDir, fileName);
+
+    await fs.promises.writeFile(filePath, buffer);
+
+    const posterUrl = `/api/uploads/posters/${fileName}`;
+
+    // Update database
+    const updatedEvent = await prisma.event.update({
+      where: { id: trimmedId },
+      data: { posterUrl },
+      include: {
+        category: true,
+        options: {
+          orderBy: { displayOrder: "asc" },
+        },
+        _count: {
+          select: {
+            registrations: {
+              where: {
+                status: RegistrationStatus.CONFIRMED,
+              },
+            },
+          },
+        },
+      },
+    });
+
+    const { _count, ...rest } = updatedEvent;
+    return {
+      posterUrl,
+      event: {
+        ...rest,
+        activeRegistrationsCount: _count?.registrations ?? 0,
+        facultyCoordinators: parseCoordinatorString(updatedEvent.facultyCoordinator),
+        studentCoordinators: parseCoordinatorString(updatedEvent.studentCoordinator),
+      } as EventDetail,
+    };
   }
 }
 

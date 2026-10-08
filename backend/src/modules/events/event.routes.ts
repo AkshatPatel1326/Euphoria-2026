@@ -8,6 +8,7 @@ import {
   createEventOptionHandler,
   updateEventOptionHandler,
   deleteEventOptionHandler,
+  uploadEventPosterHandler,
 } from "./event.controller";
 import { getEventRegistrationsHandler } from "../registrations/registration.controller";
 import { requireAuth, requireRole } from "../../middleware/authMiddleware";
@@ -70,6 +71,18 @@ router.delete(
   requireAuth,
   requireRole(Role.ADMIN, Role.ORGANIZER),
   deleteEventOptionHandler
+);
+
+/**
+ * @route   POST /api/events/:id/poster
+ * @desc    Upload and persistently store a poster for an event
+ * @access  Admin or assigned Organizer
+ */
+router.post(
+  "/:id/poster",
+  requireAuth,
+  requireRole(Role.ADMIN, Role.ORGANIZER),
+  uploadEventPosterHandler
 );
 
 /**
