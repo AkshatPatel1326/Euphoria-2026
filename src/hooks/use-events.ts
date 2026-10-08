@@ -25,7 +25,7 @@ interface BackendCategory {
   posterUrl: string | null;
 }
 
-interface BackendEvent {
+export interface BackendEvent {
   id: string;
   slug: string | null;
   name: string;
@@ -65,7 +65,7 @@ interface BackendEvent {
   allowMultipleOptions?: boolean;
 }
 
-interface EventsResponse {
+export interface EventsResponse {
   status: string;
   count: number;
   data: {
@@ -290,7 +290,7 @@ export function parseCoordinatorString(raw?: string | null): Array<{ name: strin
  * Maps a backend EventDetail to the frontend EuphoriaEvent interface.
  * Returns null if a sports event is not part of the finalized 11-event list.
  */
-function mapBackendEvent(e: BackendEvent): EuphoriaEvent | null {
+export function mapBackendEvent(e: BackendEvent): EuphoriaEvent | null {
   const isSports = e.category.slug === "sports" || e.categoryId === "sports";
 
   if (isSports) {
@@ -308,6 +308,7 @@ function mapBackendEvent(e: BackendEvent): EuphoriaEvent | null {
 
     return {
       id: e.id,
+      slug: e.slug || null,
       name: e.name || sportsConfig.name,
       category: "sports",
       description: e.description,
@@ -364,6 +365,7 @@ function mapBackendEvent(e: BackendEvent): EuphoriaEvent | null {
 
   return {
     id: e.id,
+    slug: e.slug || null,
     name: e.name,
     category: e.category.slug as EventCategory,
     description: e.description,

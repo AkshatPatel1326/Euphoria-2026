@@ -379,9 +379,11 @@ model Registration {
   selectedOptions RegistrationOption[]
 
   // Event QR & Entry credentials (ONLY for supported single-admission events: Standup Comedy & Magic Show)
-  qrToken    String?     @unique
-  isActive   Boolean     @default(true)
-  eventEntry EventEntry?
+  qrToken       String?     @unique
+  isActive      Boolean     @default(true)
+  qrEmailSent   Boolean     @default(false)
+  qrEmailSentAt DateTime?
+  eventEntry    EventEntry?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -541,6 +543,9 @@ model PassHolder {
   ticketNumber   String?      @unique
   qrToken        String?      @unique
   isActive       Boolean      @default(true)
+
+  qrEmailSent    Boolean      @default(false)
+  qrEmailSentAt  DateTime?
 
   entries        PassEntry[]
 

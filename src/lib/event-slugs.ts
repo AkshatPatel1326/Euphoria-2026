@@ -216,6 +216,9 @@ export const CANONICAL_ALIASES: Record<string, string> = {
   "ideaspark-single": "sci-1",
   "idea-spark-group": "sci-2",
   "ideaspark-group": "sci-2",
+  "bgmi-powered-by-krafton-open-qualifiers": "sci-6",
+  "bgmi-open-qualifiers": "sci-6",
+  "bgmi": "sci-6",
   "lan-gaming": "sci-6",
   "lan-gamming": "sci-6",
   "robo-race": "sci-7",
@@ -274,6 +277,11 @@ export function toEventSlug(name: string): string {
  */
 export function getEventSlug(event: EuphoriaEvent): string {
   if (!event) return "";
+
+  // If the event has an authoritative custom slug, prefer it
+  if (event.slug && event.slug.trim()) {
+    return event.slug.trim().toLowerCase();
+  }
 
   // Canonical overrides for clean, shareable URLs
   if (event.id === "cultural-4") return "battle-of-bands";
@@ -335,23 +343,34 @@ export function findEventBySlugOrId(
   const byId = pool.find((e) => e.id.toLowerCase() === q);
   if (byId) return byId;
 
-  // 2. Canonical alias match (e.g. "battle-of-bands" -> "cultural-4")
+  // 2. Canonical alias match (e.g. "battle-of-bands" -> "cultural-4", "lan-gaming" -> "sci-6")
   const aliasId = CANONICAL_ALIASES[q];
   if (aliasId) {
     const byAlias = pool.find((e) => e.id.toLowerCase() === aliasId.toLowerCase());
     if (byAlias) return byAlias;
   }
 
-  // 3. Deterministic generated slug match (e.g. toEventSlug(e.name) === q)
+  // 3. Explicit slug property match if present
+  const byExplicitSlug = pool.find((e) => e.slug && e.slug.toLowerCase().trim() === q);
+  if (byExplicitSlug) return byExplicitSlug;
+
+  // 4. getEventSlug match
+  const byGetEventSlug = pool.find((e) => getEventSlug(e) === q);
+  if (byGetEventSlug) return byGetEventSlug;
+
+  // 5. Deterministic generated slug match (e.g. toEventSlug(e.name) === q)
   const bySlug = pool.find((e) => toEventSlug(e.name) === q);
   if (bySlug) return bySlug;
 
-  // 4. Normalized alphanumeric match (ignores hyphens and punctuation)
+  // 6. Normalized alphanumeric match (ignores hyphens and punctuation)
   const cleanQ = q.replace(/[^a-z0-9]/g, "");
   if (cleanQ) {
-    const byFuzzy = pool.find(
-      (e) => toEventSlug(e.name).replace(/[^a-z0-9]/g, "") === cleanQ
-    );
+    const byFuzzy = pool.find((e) => {
+      const genSlug = getEventSlug(e).replace(/[^a-z0-9]/g, "");
+      const nameSlug = toEventSlug(e.name).replace(/[^a-z0-9]/g, "");
+      const explicit = (e.slug || "").replace(/[^a-z0-9]/g, "");
+      return genSlug === cleanQ || nameSlug === cleanQ || (explicit.length > 0 && explicit === cleanQ);
+    });
     if (byFuzzy) return byFuzzy;
   }
 

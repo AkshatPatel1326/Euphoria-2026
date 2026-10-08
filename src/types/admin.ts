@@ -165,6 +165,8 @@ export interface AdminPassHolder {
   ticketNumber?: string | null;
   isActive?: boolean;
   hasQr?: boolean;
+  qrEmailSent?: boolean;
+  qrEmailSentAt?: string | null;
   createdAt?: string;
 }
 
@@ -190,6 +192,8 @@ export interface AdminPassHoldersResponse {
     summary: {
       totalHolders: number;
       qrReadyCount: number;
+      qrEmailsSentCount: number;
+      qrPendingCount: number;
       missingEmailCount: number;
       confirmedCount: number;
     };

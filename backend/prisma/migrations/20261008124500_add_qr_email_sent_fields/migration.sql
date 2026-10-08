@@ -1,0 +1,7 @@
+-- AlterTable PassHolder
+ALTER TABLE "PassHolder" ADD COLUMN IF NOT EXISTS "qrEmailSent" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "PassHolder" ADD COLUMN IF NOT EXISTS "qrEmailSentAt" TIMESTAMP(3);
+
+-- AlterTable Registration
+ALTER TABLE "Registration" ADD COLUMN IF NOT EXISTS "qrEmailSent" BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE "Registration" ADD COLUMN IF NOT EXISTS "qrEmailSentAt" TIMESTAMP(3);

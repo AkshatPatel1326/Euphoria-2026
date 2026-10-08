@@ -1,14 +1,15 @@
 import { useState, useEffect, useMemo } from "react";
 import { useParams, useNavigate } from "react-router";
 import { motion, AnimatePresence } from "framer-motion";
-import { ArrowLeft } from "lucide-react";
+import { ArrowLeft, Loader2 } from "lucide-react";
 import {
   events as staticEvents,
   categoryMeta,
   type EventCategory,
   type EuphoriaEvent,
 } from "@/data/events";
-import { useEvents } from "@/hooks/use-events";
+import { useEvents, mapBackendEvent, type EventsResponse } from "@/hooks/use-events";
+import { apiGet } from "@/lib/api";
 import { EventCard } from "@/features/events/components/EventCard";
 import { EventCardSkeleton } from "@/features/events/components/EventCardSkeleton";
 import { EventDetailModal } from "@/features/events/components/EventDetailModal";
@@ -637,11 +638,56 @@ export default function CategoryPage() {
   const rawParam = (eventSlug || category || "").trim();
   const directCategory = eventSlug ? normalizeCategorySlug(category || "") : normalizeCategorySlug(rawParam);
 
-  // If rawParam is not a category, try resolving it as an event slug or ID
-  const directResolvedEvent = useMemo(() => {
+  // 1. Synchronous resolution from local static bundle (instant 0ms response for known static events)
+  const staticResolvedEvent = useMemo(() => {
     if (directCategory && !eventSlug) return null;
     return findEventBySlugOrId(eventSlug || rawParam);
   }, [directCategory, eventSlug, rawParam]);
+
+  // 2. Asynchronous live resolution state for newly renamed / dynamic events from DB
+  const [liveResolvedEvent, setLiveResolvedEvent] = useState<EuphoriaEvent | null>(null);
+  const [isResolvingLive, setIsResolvingLive] = useState<boolean>(
+    !directCategory && !staticResolvedEvent && Boolean(rawParam)
+  );
+
+  useEffect(() => {
+    // If route is a valid category or event is already statically resolved, no live lookup needed
+    if (directCategory || staticResolvedEvent || !rawParam) {
+      setIsResolvingLive(false);
+      setLiveResolvedEvent(null);
+      return;
+    }
+
+    let isMounted = true;
+    setIsResolvingLive(true);
+
+    apiGet<EventsResponse>("/events")
+      .then((res) => {
+        if (!isMounted) return;
+        const mapped = res.data.events
+          .map(mapBackendEvent)
+          .filter((e): e is EuphoriaEvent => e !== null);
+        const match = findEventBySlugOrId(rawParam, mapped);
+        if (match && VALID_CATEGORIES.includes(match.category)) {
+          setLiveResolvedEvent(match);
+        } else {
+          setLiveResolvedEvent(null);
+        }
+      })
+      .catch(() => {
+        if (isMounted) setLiveResolvedEvent(null);
+      })
+      .finally(() => {
+        if (isMounted) setIsResolvingLive(false);
+      });
+
+    return () => {
+      isMounted = false;
+    };
+  }, [rawParam, directCategory, staticResolvedEvent]);
+
+  // Effective resolved event combines static and live resolution
+  const directResolvedEvent = staticResolvedEvent || liveResolvedEvent;
 
   // Determine effective category
   const cat: EventCategory | null = directCategory || (directResolvedEvent ? directResolvedEvent.category : null);
@@ -661,7 +707,7 @@ export default function CategoryPage() {
     isValid && cat ? cat : undefined
   );
 
-  // Sync state whenever the URL param changes (e.g. browser Back / Forward navigation)
+  // Sync state whenever the URL param or resolved event changes
   useEffect(() => {
     if (directResolvedEvent) {
       setSelectedEvent(directResolvedEvent.id);
@@ -721,6 +767,19 @@ export default function CategoryPage() {
       navigate("/events/cultural", { replace: false });
     }
   };
+
+  if (isResolvingLive) {
+    return (
+      <div className="min-h-screen bg-euphoria-dark flex items-center justify-center">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <Loader2 className="size-8 animate-spin text-euphoria-aqua" />
+          <span className="text-xs font-semibold tracking-widest uppercase text-white/50">
+            Loading event...
+          </span>
+        </div>
+      </div>
+    );
+  }
 
   if (!isValid || !meta || !cat) {
     return (

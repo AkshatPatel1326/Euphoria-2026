@@ -70,6 +70,8 @@ export interface EventRegistrationItem {
   entryGate: string | null;
   scannedBy: string | null;
   paymentStatus: string | null;
+  qrEmailSent?: boolean;
+  qrEmailSentAt?: string | null;
   createdAt: string;
 }
 
@@ -256,6 +258,7 @@ export function AdminEventQrDeliverySection() {
 
   const handleExecuteSingleSend = async (isResend: boolean = false) => {
     if (!sendingReg) return;
+    const isResendTarget = isResend || Boolean(sessionSentMap.has(sendingReg.id) || sendingReg.qrEmailSent);
     setIsSendingIndividual(true);
     try {
       const res = await apiPost<{
@@ -266,7 +269,7 @@ export function AdminEventQrDeliverySection() {
         recipient: string;
       }>(`/admin/event-qr/${sendingReg.id}/send`, {
         customRecipientEmail: customRecipientEmail.trim() !== (sendingReg.email || "").trim() ? customRecipientEmail.trim() : undefined,
-        isResend,
+        isResend: isResendTarget,
       });
 
       setSessionSentMap((prev) => {
@@ -551,6 +554,8 @@ export function AdminEventQrDeliverySection() {
                 registrations.map((reg) => {
                   const isStandup = reg.eventId === "cultural-12";
                   const sessionRecord = sessionSentMap.get(reg.id);
+                  const isSent = Boolean(sessionRecord || reg.qrEmailSent);
+                  const sentTimestamp = sessionRecord?.timestamp || (reg.qrEmailSentAt ? new Date(reg.qrEmailSentAt) : null);
 
                   return (
                     <TableRow key={reg.id} className="border-b border-white/[0.04] hover:bg-white/[0.02] transition-colors">
@@ -615,8 +620,10 @@ export function AdminEventQrDeliverySection() {
                               <CheckCircle2 className="size-3 text-emerald-400" />
                               Provisioned
                             </span>
-                            {sessionRecord && (
-                              <p className="text-[10px] text-purple-300 font-medium">Sent just now</p>
+                            {isSent && (
+                              <p className="text-[10px] text-purple-300 font-medium">
+                                ✓ Sent {sentTimestamp ? `(${sentTimestamp.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })})` : ""}
+                              </p>
                             )}
                           </div>
                         ) : (
@@ -669,7 +676,7 @@ export function AdminEventQrDeliverySection() {
                             title="Send QR pass to attendee email"
                           >
                             <Mail className="size-3.5" />
-                            <span>Send</span>
+                            <span>{isSent ? "Resend" : "Send"}</span>
                           </Button>
                         </div>
                       </TableCell>

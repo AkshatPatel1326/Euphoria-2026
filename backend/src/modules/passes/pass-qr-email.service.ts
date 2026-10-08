@@ -28,6 +28,8 @@ export interface SingleQrDeliveryResult {
   email: string;
   isCustomRecipient: boolean;
   isResend: boolean;
+  qrEmailSent?: boolean;
+  qrEmailSentAt?: Date | null;
   preview?: {
     subject: string;
     recipient: string;
@@ -176,6 +178,15 @@ export class PassQrEmailService {
         `[QR EMAIL DELIVERY: SIMULATED] Recipient: ${targetEmail} | Holder: ${holder.fullName} | Ticket: ${holder.ticketNumber} | Order: ${holder.passPurchase.passNumber} | Custom: ${isCustomRecipient} | Resend: ${isResend} | (Real emails disabled: QR_PASS_EMAIL_ENABLED=false)`
       );
 
+      const now = new Date();
+      await prisma.passHolder.update({
+        where: { id: holder.id },
+        data: {
+          qrEmailSent: true,
+          qrEmailSentAt: now,
+        },
+      });
+
       return {
         success: true,
         status: "SIMULATED",
@@ -193,6 +204,8 @@ export class PassQrEmailService {
         email: targetEmail,
         isCustomRecipient,
         isResend,
+        qrEmailSent: true,
+        qrEmailSentAt: now,
         preview: {
           subject,
           recipient: targetEmail,
@@ -349,6 +362,15 @@ export class PassQrEmailService {
         `[QR EMAIL DELIVERY: DISPATCHED] Real email successfully sent to ${targetEmail} for order ${orderIdentifier}`
       );
 
+      const now = new Date();
+      await prisma.passHolder.update({
+        where: { id: holder.id },
+        data: {
+          qrEmailSent: true,
+          qrEmailSentAt: now,
+        },
+      });
+
       return {
         success: true,
         status: "SENT",
@@ -363,6 +385,8 @@ export class PassQrEmailService {
         email: targetEmail,
         isCustomRecipient,
         isResend,
+        qrEmailSent: true,
+        qrEmailSentAt: now,
       };
     } catch (err: any) {
       console.error(

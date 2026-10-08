@@ -1016,6 +1016,17 @@ export class AdminService {
 
     if (query.filter && query.filter !== "all") {
       switch (query.filter) {
+        case "qr_pending":
+          where.isActive = true;
+          where.ticketNumber = { not: null };
+          where.qrToken = { not: null };
+          where.email = { contains: "@" };
+          where.qrEmailSent = false;
+          passPurchaseWhere.status = RegistrationStatus.CONFIRMED;
+          break;
+        case "qr_sent":
+          where.qrEmailSent = true;
+          break;
         case "qr_ready":
           where.isActive = true;
           where.ticketNumber = { not: null };
@@ -1062,55 +1073,78 @@ export class AdminService {
       }
     }
 
-    const [total, holders, totalHolders, qrReadyCount, missingEmailCount, confirmedCount] =
-      await Promise.all([
-        prisma.passHolder.count({ where }),
-        prisma.passHolder.findMany({
-          where,
-          include: {
-            passPurchase: {
-              select: {
-                id: true,
-                passNumber: true,
-                status: true,
-                createdAt: true,
-                pass: {
-                  select: {
-                    id: true,
-                    name: true,
-                  },
+    const [
+      total,
+      holders,
+      totalHolders,
+      qrReadyCount,
+      qrEmailsSentCount,
+      qrPendingCount,
+      missingEmailCount,
+      confirmedCount,
+    ] = await Promise.all([
+      prisma.passHolder.count({ where }),
+      prisma.passHolder.findMany({
+        where,
+        include: {
+          passPurchase: {
+            select: {
+              id: true,
+              passNumber: true,
+              status: true,
+              createdAt: true,
+              pass: {
+                select: {
+                  id: true,
+                  name: true,
                 },
               },
             },
           },
-          orderBy: [{ createdAt: "desc" }, { holderIndex: "asc" }],
-          skip,
-          take: limit,
-        }),
-        prisma.passHolder.count(),
-        prisma.passHolder.count({
-          where: {
-            isActive: true,
-            ticketNumber: { not: null },
-            qrToken: { not: null },
-            email: { contains: "@" },
-            passPurchase: { status: RegistrationStatus.CONFIRMED },
-          },
-        }),
-        prisma.passHolder.count({
-          where: {
-            OR: [
-              { email: "" },
-              { NOT: { email: { contains: "@" } } },
-            ],
-          },
-        }),
-        prisma.passHolder.count({
-          where: {
-            passPurchase: { status: RegistrationStatus.CONFIRMED },
-          },
-        }),
-      ]);
+        },
+        orderBy: [{ createdAt: "desc" }, { holderIndex: "asc" }],
+        skip,
+        take: limit,
+      }),
+      prisma.passHolder.count(),
+      prisma.passHolder.count({
+        where: {
+          isActive: true,
+          ticketNumber: { not: null },
+          qrToken: { not: null },
+          email: { contains: "@" },
+          passPurchase: { status: RegistrationStatus.CONFIRMED },
+        },
+      }),
+      prisma.passHolder.count({
+        where: {
+          qrEmailSent: true,
+        },
+      }),
+      prisma.passHolder.count({
+        where: {
+          isActive: true,
+          ticketNumber: { not: null },
+          qrToken: { not: null },
+          email: { contains: "@" },
+          qrEmailSent: false,
+          passPurchase: { status: RegistrationStatus.CONFIRMED },
+        },
+      }),
+      prisma.passHolder.count({
+        where: {
+          OR: [
+            { email: "" },
+            { NOT: { email: { contains: "@" } } },
+          ],
+        },
+      }),
+      prisma.passHolder.count({
+        where: {
+          passPurchase: { status: RegistrationStatus.CONFIRMED },
+        },
+      }),
+    ]);
 
     const sanitizedHolders = holders.map((h) => {
       const { qrToken, ...rest } = h;
@@ -1140,6 +1174,8 @@ export class AdminService {
       summary: {
         totalHolders,
         qrReadyCount,
+        qrEmailsSentCount,
+        qrPendingCount,
         missingEmailCount,
         confirmedCount,
       },
@@ -1532,6 +1568,8 @@ export class AdminService {
         entryGate: r.eventEntry?.gate || null,
         scannedBy: r.eventEntry?.scannedBy || null,
         paymentStatus: r.payment?.status || null,
+        qrEmailSent: r.qrEmailSent,
+        qrEmailSentAt: r.qrEmailSentAt,
         createdAt: r.createdAt,
       };
     });

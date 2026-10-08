@@ -72,7 +72,7 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
   // ── Search & Filter State ──
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [selectedFilter, setSelectedFilter] = useState<string>("all");
+  const [selectedFilter, setSelectedFilter] = useState<string>("qr_pending");
   const [page, setPage] = useState(1);
   const limit = 15;
 
@@ -87,6 +87,8 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
   const [summary, setSummary] = useState({
     totalHolders: 0,
     qrReadyCount: 0,
+    qrEmailsSentCount: 0,
+    qrPendingCount: 0,
     missingEmailCount: 0,
     confirmedCount: 0,
   });
@@ -279,6 +281,7 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
           ? `Simulated QR resend for ${targetResendHolder.fullName}. No real emails sent.`
           : `QR email resent to ${targetResendHolder.email}.`
       );
+      fetchPassHolders();
     } catch (err: any) {
       toast.error(err.message || "Failed to resend QR email to pass holder");
     } finally {
@@ -408,7 +411,7 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
 
     setIsSendingIndividual(true);
     try {
-      const isResend = sessionSentHolders.has(individualSendHolder.id);
+      const isResend = sessionSentHolders.has(individualSendHolder.id) || Boolean(individualSendHolder.qrEmailSent);
       const res = await apiPost<{
         status: string;
         simulated: boolean;
@@ -435,6 +438,7 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
           ? `Simulated QR delivery for ${individualSendHolder.fullName}. No real emails sent.`
           : `QR email dispatched to ${customRecipientEmail.trim() || individualSendHolder.email}.`
       );
+      fetchPassHolders();
     } catch (err: any) {
       toast.error(err.message || "Failed to deliver QR email to pass holder");
     } finally {
@@ -485,6 +489,8 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
           ? `Bulk simulated dispatch completed for ${res.sent} holder(s). Zero real emails sent.`
           : `Bulk dispatch completed: ${res.sent} sent, ${res.failed} failed.`
       );
+      setSelectedHolderIds(new Set());
+      fetchPassHolders();
     } catch (err: any) {
       toast.error(err.message || "Bulk QR delivery operation failed.");
     } finally {
@@ -530,6 +536,7 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
           ? `Simulated bulk QR delivery to all ${res.sent} eligible holder(s). Zero real emails sent.`
           : `Delivered QR emails to ${res.sent} eligible holder(s).`
       );
+      fetchPassHolders();
     } catch (err: any) {
       toast.error(err.message || "Send QR to All operation failed.");
     } finally {
@@ -584,11 +591,11 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
               type="button"
               size="sm"
               onClick={() => setIsConfirmSendAllOpen(true)}
-              disabled={isLoading || summary.qrReadyCount === 0}
+              disabled={isLoading || summary.qrPendingCount === 0}
               className="cursor-pointer bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-semibold text-xs h-9 shadow-lg shadow-purple-500/20 gap-1.5"
             >
               <Send className="size-3.5" />
-              Send QR to All ({summary.qrReadyCount})
+              Send QR to All ({summary.qrPendingCount})
             </Button>
           </div>
         )}
@@ -626,7 +633,7 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
         <>
 
       {/* ── Delivery KPI Metrics ── */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         <Card className="border border-white/[0.08] bg-[#16112c] p-4 shadow-lg">
           <span className="text-[11px] font-bold uppercase tracking-wider text-white/50 block">
             Total Pass Holders
@@ -644,26 +651,38 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
             QR Ready (Eligible)
           </span>
           <div className="mt-2 flex items-baseline justify-between">
-            <span className="text-2xl font-black text-emerald-400">{summary.qrReadyCount}</span>
-            <Badge variant="outline" className="text-[10px] border-emerald-500/30 text-emerald-400 bg-emerald-500/10">
+            <span className="text-2xl font-black text-cyan-400">{summary.qrReadyCount}</span>
+            <Badge variant="outline" className="text-[10px] border-cyan-500/30 text-cyan-400 bg-cyan-500/10">
               Deliverable
             </Badge>
           </div>
         </Card>
 
-        <Card className="border border-white/[0.08] bg-[#16112c] p-4 shadow-lg">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-white/50 block">
-            Confirmed Pass Holders
+        <Card className="border border-emerald-500/30 bg-emerald-950/20 p-4 shadow-lg shadow-emerald-950/20">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400/90 block">
+            QR Emails Sent
           </span>
           <div className="mt-2 flex items-baseline justify-between">
-            <span className="text-2xl font-black text-cyan-300">{summary.confirmedCount}</span>
-            <Badge variant="outline" className="text-[10px] border-cyan-500/30 text-cyan-400 bg-cyan-500/10">
-              Paid Passes
+            <span className="text-2xl font-black text-emerald-400">{summary.qrEmailsSentCount}</span>
+            <Badge className="text-[10px] border-emerald-500/30 text-emerald-300 bg-emerald-500/20 font-semibold">
+              ✓ Sent
             </Badge>
           </div>
         </Card>
 
-        <Card className="border border-white/[0.08] bg-[#16112c] p-4 shadow-lg">
+        <Card className="border border-purple-500/30 bg-purple-950/25 p-4 shadow-lg shadow-purple-950/20">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-purple-300/90 block">
+            QR Emails Pending
+          </span>
+          <div className="mt-2 flex items-baseline justify-between">
+            <span className="text-2xl font-black text-purple-300">{summary.qrPendingCount}</span>
+            <Badge variant="outline" className="text-[10px] border-purple-500/30 text-purple-300 bg-purple-500/10 font-semibold">
+              Needs Email
+            </Badge>
+          </div>
+        </Card>
+
+        <Card className="border border-white/[0.08] bg-[#16112c] p-4 shadow-lg col-span-2 sm:col-span-1">
           <span className="text-[11px] font-bold uppercase tracking-wider text-white/50 block">
             Missing Email
           </span>
@@ -885,7 +904,7 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
         </div>
 
         {/* Filter Dropdown */}
-        <div className="w-full md:w-56">
+        <div className="w-full md:w-64">
           <Select
             value={selectedFilter}
             onValueChange={(val) => {
@@ -897,10 +916,12 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
               <SelectValue placeholder="Filter Holders" />
             </SelectTrigger>
             <SelectContent className="bg-[#140f26] border-white/10 text-white text-xs">
-              <SelectItem value="all">All Pass Holders</SelectItem>
-              <SelectItem value="qr_ready">QR Ready (Eligible for delivery)</SelectItem>
-              <SelectItem value="confirmed">Confirmed Pass Holders</SelectItem>
-              <SelectItem value="missing_email">Missing / Invalid Email</SelectItem>
+              <SelectItem value="qr_pending">QR Pending ({summary.qrPendingCount})</SelectItem>
+              <SelectItem value="qr_sent">QR Sent ({summary.qrEmailsSentCount})</SelectItem>
+              <SelectItem value="all">All Pass Holders ({summary.totalHolders})</SelectItem>
+              <SelectItem value="qr_ready">All QR Ready ({summary.qrReadyCount})</SelectItem>
+              <SelectItem value="confirmed">Confirmed Orders ({summary.confirmedCount})</SelectItem>
+              <SelectItem value="missing_email">Missing / Invalid Email ({summary.missingEmailCount})</SelectItem>
               <SelectItem value="unconfirmed">Pending / Unconfirmed</SelectItem>
             </SelectContent>
           </Select>
@@ -1002,6 +1023,8 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
                 const isSelected = selectedHolderIds.has(holder.id);
                 const isEligible = Boolean(holder.isQrReady && holder.ticketNumber);
                 const sessionSent = sessionSentHolders.get(holder.id);
+                const isSent = Boolean(sessionSent || holder.qrEmailSent);
+                const sentTimestamp = sessionSent?.timestamp || (holder.qrEmailSentAt ? new Date(holder.qrEmailSentAt) : null);
 
                 return (
                   <TableRow
@@ -1112,14 +1135,16 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
 
                     {/* Delivery Status */}
                     <TableCell>
-                      {sessionSent ? (
+                      {isSent ? (
                         <div className="space-y-0.5">
                           <span className="text-[11px] font-semibold text-purple-300 bg-purple-500/10 border border-purple-500/20 px-2 py-0.5 rounded inline-block">
                             Sent
                           </span>
-                          <span className="text-[9px] text-white/40 block">
-                            {sessionSent.timestamp.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                          </span>
+                          {sentTimestamp && (
+                            <span className="text-[9px] text-white/40 block">
+                              {sentTimestamp.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                            </span>
+                          )}
                         </div>
                       ) : isEligible ? (
                         <span className="text-xs text-white/60">Ready to dispatch</span>
@@ -1150,13 +1175,13 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
                           onClick={() => handleOpenIndividualSend(holder)}
                           disabled={!isEligible}
                           className={`h-8 px-2.5 text-xs font-semibold gap-1 cursor-pointer transition-colors ${
-                            sessionSent
+                            isSent
                               ? "border-purple-500/30 text-purple-300 bg-purple-500/10 hover:bg-purple-500/20"
                               : "border-white/10 hover:bg-purple-600 hover:text-white text-white"
                           }`}
                         >
                           <Send className="size-3" />
-                          {sessionSent ? "Resend QR" : "Send QR"}
+                          {isSent ? "Resend QR" : "Send QR"}
                         </Button>
                       </div>
                     </TableCell>

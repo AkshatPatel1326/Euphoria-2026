@@ -29,6 +29,8 @@ export interface SingleEventQrDeliveryResult {
   email: string;
   isCustomRecipient: boolean;
   isResend: boolean;
+  qrEmailSent?: boolean;
+  qrEmailSentAt?: Date | null;
   preview?: {
     subject: string;
     recipient: string;
@@ -162,6 +164,16 @@ export class EventQrEmailService {
       console.log(
         `[EventQrEmailService] SIMULATED delivery for ${recipientEmail} (${reg.registrationNumber}) [${eventName}]. (QR_PASS_EMAIL_ENABLED is disabled)`
       );
+
+      const now = new Date();
+      await prisma.registration.update({
+        where: { id: reg.id },
+        data: {
+          qrEmailSent: true,
+          qrEmailSentAt: now,
+        },
+      });
+
       return {
         success: true,
         status: "SIMULATED",
@@ -178,6 +190,8 @@ export class EventQrEmailService {
         email: reg.email || "",
         isCustomRecipient,
         isResend,
+        qrEmailSent: true,
+        qrEmailSentAt: now,
         preview: {
           subject,
           recipient: recipientEmail,
@@ -228,6 +242,15 @@ export class EventQrEmailService {
         `[EventQrEmailService] LIVE email sent successfully to ${recipientEmail} (${reg.registrationNumber}) [${eventName}]`
       );
 
+      const now = new Date();
+      await prisma.registration.update({
+        where: { id: reg.id },
+        data: {
+          qrEmailSent: true,
+          qrEmailSentAt: now,
+        },
+      });
+
       return {
         success: true,
         status: "SENT",
@@ -244,6 +267,8 @@ export class EventQrEmailService {
         email: reg.email || "",
         isCustomRecipient,
         isResend,
+        qrEmailSent: true,
+        qrEmailSentAt: now,
       };
     } catch (err: any) {
       console.error(

@@ -20,6 +20,7 @@ export interface EventOption {
 
 export interface EuphoriaEvent {
   id: string;
+  slug?: string | null;
   name: string;
   category: EventCategory;
   description: string;
@@ -698,10 +699,10 @@ export const events: EuphoriaEvent[] = [
   },
   {
     id: "sci-6",
-    name: "Lan Gamming",
+    name: "BGMI Powered by Krafton (Open Qualifiers)",
     category: "science-tech",
     description:
-      "A LAN gaming tournament bringing together the best gamers on campus.",
+      "A premier BGMI e-sports tournament powered by Krafton bringing together the best battle royale teams on campus.",
     poster: "/assets/Lan Gaming.jpeg",
     registrationFee: "₹149",
     fee: 149,
@@ -782,7 +783,7 @@ export const events: EuphoriaEvent[] = [
   },
   {
     id: "sci-10",
-    name: "Birdge Making",
+    name: "Bridge Making",
     category: "science-tech",
     description:
       "A bridge-making engineering competition testing structural design and load capacity.",
@@ -982,7 +983,7 @@ export const events: EuphoriaEvent[] = [
   },
   {
     id: "sport-8",
-    name: "Table-Tennis",
+    name: "Table Tennis",
     category: "sports",
     description:
       "A table tennis competition for players with quick reflexes and sharp technique.",
