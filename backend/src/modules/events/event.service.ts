@@ -1,7 +1,9 @@
+import crypto from "crypto";
 import fs from "fs";
 import path from "path";
 import { prisma } from "../../lib/prisma";
 import { toEventSlug } from "../../lib/slug";
+import { validateImageFormat, uploadPosterToStorage } from "../../lib/storage";
 import {
   EventStatus,
   RegistrationStatus,
@@ -827,28 +829,13 @@ export class EventService {
     }
 
     // Match Base64 Data URI: data:image/(jpeg|jpg|png|webp|svg+xml);base64,...
-    const matches = imageBase64.match(/^data:image\/([a-zA-Z0-9+]+);base64,(.+)$/);
     let rawBase64 = imageBase64;
-    let ext = "jpg";
+    let declaredMimeType: string | undefined;
 
+    const matches = imageBase64.match(/^data:image\/([a-zA-Z0-9+.-]+);base64,(.+)$/);
     if (matches && matches.length === 3) {
-      const mimeType = matches[1].toLowerCase();
-      if (mimeType === "jpeg" || mimeType === "jpg") ext = "jpg";
-      else if (mimeType === "png") ext = "png";
-      else if (mimeType === "webp") ext = "webp";
-      else if (mimeType === "svg+xml" || mimeType === "svg") ext = "svg";
-      else {
-        throw new HttpError("Unsupported image format. Allowed formats: JPEG, PNG, WebP, SVG", 400);
-      }
+      declaredMimeType = `image/${matches[1].toLowerCase()}`;
       rawBase64 = matches[2];
-    } else if (originalFileName) {
-      const extMatch = originalFileName.match(/\.([a-zA-Z0-9]+)$/);
-      if (extMatch) {
-        const fileExt = extMatch[1].toLowerCase();
-        if (["jpg", "jpeg", "png", "webp", "svg"].includes(fileExt)) {
-          ext = fileExt === "jpeg" ? "jpg" : fileExt;
-        }
-      }
     }
 
     const buffer = Buffer.from(rawBase64, "base64");
@@ -856,26 +843,19 @@ export class EventService {
       throw new HttpError("Invalid image payload", 400);
     }
 
-    // Enforce 5MB limit
-    const MAX_SIZE_BYTES = 5 * 1024 * 1024;
-    if (buffer.length > MAX_SIZE_BYTES) {
-      throw new HttpError(
-        `Image file size exceeds maximum limit of 5MB (Received ${(buffer.length / (1024 * 1024)).toFixed(2)}MB)`,
-        400
-      );
-    }
+    // Validate format, magic bytes, and file size (max 5MB limit enforced)
+    const { ext, mimeType } = validateImageFormat(buffer, declaredMimeType, originalFileName);
 
-    // Persistent storage directory: uploads/posters/
-    const uploadsDir = path.resolve(process.cwd(), "uploads", "posters");
-    fs.mkdirSync(uploadsDir, { recursive: true });
+    // Generate safe, unique object path
+    const safeSlug = (existingEvent.slug || toEventSlug(existingEvent.name) || existingEvent.id)
+      .replace(/[^a-zA-Z0-9_-]/g, "")
+      .substring(0, 50);
+    const randomSuffix = crypto.randomBytes(4).toString("hex");
+    const fileName = `poster-${safeSlug}-${Date.now()}-${randomSuffix}.${ext}`;
 
-    const safeSlug = existingEvent.slug || toEventSlug(existingEvent.name) || existingEvent.id;
-    const fileName = `poster-${safeSlug}-${Date.now()}.${ext}`;
-    const filePath = path.join(uploadsDir, fileName);
-
-    await fs.promises.writeFile(filePath, buffer);
-
-    const posterUrl = `/api/uploads/posters/${fileName}`;
+    // Upload to Supabase Storage (with dev fallback).
+    // Note: If storage upload fails, this throws before touching the DB, preserving existing posterUrl.
+    const posterUrl = await uploadPosterToStorage(buffer, fileName, mimeType);
 
     // Update database
     const updatedEvent = await prisma.event.update({

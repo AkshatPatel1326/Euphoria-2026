@@ -37,6 +37,7 @@ app.use(
           "data:",
           "blob:",
           "https://euphoria.sageuniversity.in",
+          "https://*.supabase.co",
           "https://*.googletagmanager.com",
           "https://*.google-analytics.com",
           "https://*.google.com",
@@ -48,6 +49,7 @@ app.use(
         connectSrc: [
           "'self'",
           "https://euphoria.sageuniversity.in",
+          "https://*.supabase.co",
           "https://*.google-analytics.com",
           "https://*.analytics.google.com",
           "https://*.googletagmanager.com",
