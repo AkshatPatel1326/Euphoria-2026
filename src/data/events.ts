@@ -703,7 +703,7 @@ export const events: EuphoriaEvent[] = [
     category: "science-tech",
     description:
       "A premier BGMI e-sports tournament powered by Krafton bringing together the best battle royale teams on campus.",
-    poster: "/assets/Lan Gaming.jpeg",
+    poster: "/assets/BGMI.jpg",
     registrationFee: "₹149",
     fee: 149,
     registrationType: "individual",
