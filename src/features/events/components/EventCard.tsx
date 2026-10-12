@@ -2,6 +2,7 @@ import { useState } from "react";
 import { motion } from "framer-motion";
 import type { EuphoriaEvent, EventCategory } from "@/data/events";
 import { getRulebookUrl } from "@/data/rulebooks";
+import { toast } from "sonner";
 import { resolveEventPoster, handlePosterError } from "@/lib/poster-resolver";
 
 const categoryAccent: Record<EventCategory, string> = {
@@ -651,7 +652,7 @@ export function EventCard({
           </div>
 
           <div className="mt-auto pt-3">
-            {rulebookUrl ? (
+            {rulebookUrl || displayEvent.category === "sports" ? (
               <div className="grid grid-cols-2 gap-2">
                 <button
                   type="button"
@@ -660,16 +661,30 @@ export function EventCard({
                 >
                   View Event
                 </button>
-                <a
-                  href={rulebookUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(e) => e.stopPropagation()}
-                  className="w-full text-center min-h-[40px] py-2 px-1 sm:px-2 flex items-center justify-center gap-1 text-[10px] sm:text-[11px] font-bold tracking-[0.08em] sm:tracking-[0.12em] uppercase text-euphoria-aqua border border-euphoria-aqua/40 bg-euphoria-aqua/[0.08] hover:bg-euphoria-aqua/[0.18] hover:border-euphoria-aqua hover:shadow-[0_0_15px_rgba(62,238,213,0.2)] rounded-md transition-all duration-300 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-euphoria-aqua focus-visible:outline-none group cursor-pointer whitespace-nowrap"
-                >
-                  <span>VIEW RULEBOOK</span>
-                  <span className="transition-transform duration-200 group-hover:translate-x-0.5">→</span>
-                </a>
+                {rulebookUrl ? (
+                  <a
+                    href={rulebookUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={(e) => e.stopPropagation()}
+                    className="w-full text-center min-h-[40px] py-2 px-1 sm:px-2 flex items-center justify-center gap-1 text-[10px] sm:text-[11px] font-bold tracking-[0.08em] sm:tracking-[0.12em] uppercase text-euphoria-aqua border border-euphoria-aqua/40 bg-euphoria-aqua/[0.08] hover:bg-euphoria-aqua/[0.18] hover:border-euphoria-aqua hover:shadow-[0_0_15px_rgba(62,238,213,0.2)] rounded-md transition-all duration-300 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-euphoria-aqua focus-visible:outline-none group cursor-pointer whitespace-nowrap"
+                  >
+                    <span>VIEW RULEBOOK</span>
+                    <span className="transition-transform duration-200 group-hover:translate-x-0.5">→</span>
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toast.info(`Rulebook for ${displayEvent.name} will be released soon.`);
+                    }}
+                    className="w-full text-center min-h-[40px] py-2 px-1 sm:px-2 flex items-center justify-center gap-1 text-[10px] sm:text-[11px] font-bold tracking-[0.08em] sm:tracking-[0.12em] uppercase text-euphoria-aqua border border-euphoria-aqua/40 bg-euphoria-aqua/[0.08] hover:bg-euphoria-aqua/[0.18] hover:border-euphoria-aqua hover:shadow-[0_0_15px_rgba(62,238,213,0.2)] rounded-md transition-all duration-300 active:scale-[0.98] focus-visible:ring-2 focus-visible:ring-euphoria-aqua focus-visible:outline-none group cursor-pointer whitespace-nowrap"
+                  >
+                    <span>VIEW RULEBOOK</span>
+                    <span className="transition-transform duration-200 group-hover:translate-x-0.5">→</span>
+                  </button>
+                )}
               </div>
             ) : (
               <button

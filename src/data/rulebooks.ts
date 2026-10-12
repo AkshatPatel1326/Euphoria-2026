@@ -4,7 +4,6 @@
  * Source of truth: All events link.docx
  *
  * Rules:
- * - Sports events have NO rulebooks (returns null).
  * - Exact Google Docs URLs from `All events link.docx` are preserved with zero modifications.
  */
 
@@ -62,6 +61,32 @@ export const EVENT_RULEBOOK_URLS = {
     "https://docs.google.com/document/d/1SvwF6TYiL5xubgLo18W3QZpQIj57tK-mNy-7sz4YeWw/edit?tab=t.0",
   junkyardWars:
     "https://docs.google.com/document/d/1gDlsCg6sNNimuBx-KpGfXuG4x_lv8JGVd_wJBSULJEg/edit?tab=t.0",
+
+  // Sports
+  chess:
+    "https://docs.google.com/document/d/1t4h1cyLVI3B-BnZIh8w8gru5SRsy-1lN/edit",
+  powerlifting:
+    "https://docs.google.com/document/d/1p8UaAWLimCeNOHx85bJxaQoTgJjC-1SL/edit",
+  badmintonWomen:
+    "https://docs.google.com/document/d/1oB0dx1OwLHS-sOATmOdoR5FcIFfC9yWC/edit",
+  armWrestling:
+    "https://docs.google.com/document/d/1qqkubqI-KvjI5B-ImmNzg_MkxBDCg6ld/edit",
+  volleyball:
+    "https://docs.google.com/document/d/10Og20kHLV7hGY0ejCwr6K2L_319IFkly/edit",
+  tableTennis:
+    "https://docs.google.com/document/d/1D4DSl-aeEt00BXubKKnsNj3KcfPmxVxm/edit",
+  kabaddi:
+    "https://docs.google.com/document/d/16aldxJ1eCB0q-ZToCAKquApLFgW2wpRV/edit",
+  carrom:
+    "https://docs.google.com/document/d/1pq_6o6Yjq3F-i6bJhNuIBSLTrYvoaHyY/edit",
+  badmintonMen:
+    "https://docs.google.com/document/d/1rTdFulwaAdH3wxcwNe8j9SHCWBiV6lkj/edit",
+  basketball3x3:
+    "https://docs.google.com/document/d/1Zf2wypmdTfojO95R_1a0jT_3VAymS6Qq/edit",
+  football7Aside:
+    "https://docs.google.com/document/d/1H0kmleTTA_q1B0QBOpWwHzB96db0ofK6/edit",
+  cricket:
+    "https://docs.google.com/document/d/1cqGHFvGPzAzQW3taprKAdPjgp1JYrt4S/edit",
 } as const;
 
 /**
@@ -110,6 +135,22 @@ export const EVENT_ID_RULEBOOK_MAP: Record<string, string> = {
   "sci-9": EVENT_RULEBOOK_URLS.decoderSpyder,
   "sci-10": EVENT_RULEBOOK_URLS.bridgeMaking,
   "sci-11": EVENT_RULEBOOK_URLS.junkyardWars,
+
+  // Sports
+  "sport-1": EVENT_RULEBOOK_URLS.cricket,
+  "sport-2": EVENT_RULEBOOK_URLS.football7Aside,
+  "sport-3": EVENT_RULEBOOK_URLS.basketball3x3,
+  "sport-4": EVENT_RULEBOOK_URLS.kabaddi,
+  "sport-5": EVENT_RULEBOOK_URLS.carrom,
+  "sport-6": EVENT_RULEBOOK_URLS.chess,
+  "sport-7": EVENT_RULEBOOK_URLS.volleyball,
+  "sport-8": EVENT_RULEBOOK_URLS.tableTennis,
+  "sport-9": EVENT_RULEBOOK_URLS.badmintonMen,
+  "sport-10": EVENT_RULEBOOK_URLS.badmintonMen,
+  "sport-11": EVENT_RULEBOOK_URLS.badmintonWomen,
+  "sport-12": EVENT_RULEBOOK_URLS.badmintonWomen,
+  "sport-13": EVENT_RULEBOOK_URLS.powerlifting,
+  "sport-15": EVENT_RULEBOOK_URLS.armWrestling,
 };
 
 export interface EventLike {
@@ -119,17 +160,23 @@ export interface EventLike {
   eventFamily?: string | null;
   variant?: string | null;
   stage?: string | null;
+  rules?: string | null;
 }
 
 /**
  * Resolves the official rulebook URL for a given event, variant, or family.
- * Returns null for sports and events with no rulebook in `All events link.docx`.
+ * Returns null for events with no rulebook configured.
  */
 export function getRulebookUrl(event?: EventLike | null): string | null {
   if (!event) return null;
 
-  // Strict: Sports currently have NO rulebooks
-  if (event.category === "sports") return null;
+  // Direct URL in rules field (e.g. from database / admin)
+  if (
+    event.rules &&
+    (event.rules.startsWith("http://") || event.rules.startsWith("https://"))
+  ) {
+    return event.rules;
+  }
 
   // 1. Direct ID match
   if (event.id && EVENT_ID_RULEBOOK_MAP[event.id]) {
@@ -234,6 +281,53 @@ export function getRulebookUrl(event?: EventLike | null): string | null {
   }
   if (name.includes("junkyard wars") || name.includes("junkyard")) {
     return EVENT_RULEBOOK_URLS.junkyardWars;
+  }
+
+  // 10. Sports
+  if (name.includes("chess")) {
+    return EVENT_RULEBOOK_URLS.chess;
+  }
+  if (name.includes("power lifting") || name.includes("powerlifting")) {
+    return EVENT_RULEBOOK_URLS.powerlifting;
+  }
+  if (name.includes("arm wrestling") || name.includes("arm wresteling")) {
+    return EVENT_RULEBOOK_URLS.armWrestling;
+  }
+  if (name.includes("volleyball") || name.includes("volley ball")) {
+    return EVENT_RULEBOOK_URLS.volleyball;
+  }
+  if (name.includes("table tennis")) {
+    return EVENT_RULEBOOK_URLS.tableTennis;
+  }
+  if (name.includes("kabaddi") || name.includes("kabbadi")) {
+    return EVENT_RULEBOOK_URLS.kabaddi;
+  }
+  if (name.includes("carrom")) {
+    return EVENT_RULEBOOK_URLS.carrom;
+  }
+  if (name.includes("cricket")) {
+    return EVENT_RULEBOOK_URLS.cricket;
+  }
+  if (name.includes("football") || name.includes("footaball")) {
+    return EVENT_RULEBOOK_URLS.football7Aside;
+  }
+  if (name.includes("basketball") || name.includes("basket ball")) {
+    return EVENT_RULEBOOK_URLS.basketball3x3;
+  }
+  if (name.includes("badminton") || family.includes("badminton")) {
+    if (name.includes("female") || name.includes("women") || variant.includes("female") || variant.includes("women")) {
+      return EVENT_RULEBOOK_URLS.badmintonWomen;
+    }
+    if (
+      name.includes("male") ||
+      name.includes("men") ||
+      family.includes("male") ||
+      family.includes("men") ||
+      variant === "solo" ||
+      variant === "double"
+    ) {
+      return EVENT_RULEBOOK_URLS.badmintonMen;
+    }
   }
 
   return null;
