@@ -200,7 +200,10 @@ export const updateRegistrationStatusHandler = async (
 
     res.status(200).json({
       status: "success",
-      message: "Registration status updated successfully",
+      message:
+        input.status === RegistrationStatus.CONFIRMED
+          ? "Payment verified and registration confirmed successfully."
+          : `Registration status updated to ${input.status.toLowerCase()}.`,
       data: { registration },
     });
   } catch (error) {

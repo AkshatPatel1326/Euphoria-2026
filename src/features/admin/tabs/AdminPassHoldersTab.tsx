@@ -3,6 +3,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
+import { AdminPaginationControls } from "@/components/ui/pagination";
 import {
   Select,
   SelectContent,
@@ -498,35 +499,14 @@ export function AdminPassHoldersTab({ isAdmin }: AdminPassHoldersTabProps) {
             of <span className="font-semibold text-white">{pagination.total}</span> pass holders
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              disabled={pagination.page <= 1 || isLoading}
-              className="h-8 px-2.5 text-xs border-white/10 hover:bg-white/10 text-white cursor-pointer"
-            >
-              <ChevronLeft className="size-3.5 mr-1" />
-              Previous
-            </Button>
-
-            <span className="px-2 text-xs font-mono text-white/70">
-              {pagination.page} / {pagination.totalPages}
-            </span>
-
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
-              disabled={pagination.page >= pagination.totalPages || isLoading}
-              className="h-8 px-2.5 text-xs border-white/10 hover:bg-white/10 text-white cursor-pointer"
-            >
-              Next
-              <ChevronRight className="size-3.5 ml-1" />
-            </Button>
-          </div>
+          <AdminPaginationControls
+            currentPage={page}
+            totalPages={pagination.totalPages}
+            onPageChange={setPage}
+            isLoading={isLoading}
+            prevLabel="Previous"
+            nextLabel="Next"
+          />
         </div>
       </div>
 

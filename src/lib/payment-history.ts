@@ -72,6 +72,28 @@ export function formatPaymentDateTime(dateStr?: string | null): string {
 }
 
 /**
+ * Formats a QR delivery ISO date string or Date object into readable format (e.g. "09 Oct 2026 · 11:07 PM")
+ */
+export function formatDeliveryDateTime(dateStr?: string | Date | null): string | null {
+  if (!dateStr) return null;
+  const d = typeof dateStr === "string" ? new Date(dateStr) : dateStr;
+  if (isNaN(d.getTime())) return null;
+
+  const datePart = d.toLocaleDateString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    year: "numeric",
+  });
+  const timePart = d.toLocaleTimeString("en-US", {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  });
+
+  return `${datePart} · ${timePart}`;
+}
+
+/**
  * Normalizes payment attempt status strings from Easebuzz / DB
  */
 export function normalizeStatus(raw?: string): "SUCCESS" | "PENDING" | "FAILED" | "CANCELLED" {

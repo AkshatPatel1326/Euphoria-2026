@@ -4,6 +4,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { AdminPaginationControls } from "@/components/ui/pagination";
 import {
   Select,
   SelectContent,
@@ -21,6 +22,7 @@ import {
 } from "@/components/ui/table";
 import { toast } from "sonner";
 import { isOct28PassActive, getFestivalPassValidityDays } from "@/config/festivalPassConfig";
+import { AdminDateRangeFilter, type DateRangeValue } from "@/features/admin/components/AdminDateRangeFilter";
 import {
   Search,
   FilterX,
@@ -104,6 +106,7 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
   const [search, setSearch] = useState("");
   const [selectedDay, setSelectedDay] = useState<string>("all");
   const [selectedGate, setSelectedGate] = useState<string>("all");
+  const [dateRange, setDateRange] = useState<DateRangeValue>({ startDate: "", endDate: "" });
 
   const fetchEntries = useCallback(async () => {
     try {
@@ -120,6 +123,12 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
       if (selectedGate !== "all") {
         params.set("gate", selectedGate);
       }
+      if (dateRange.startDate) {
+        params.set("startDate", dateRange.startDate);
+      }
+      if (dateRange.endDate) {
+        params.set("endDate", dateRange.endDate);
+      }
 
       const res = await apiGet<PassEntriesResponse>(`/admin/pass-entries?${params.toString()}`);
       setEntries(res.data.entries || []);
@@ -131,7 +140,7 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, [pagination.page, pagination.limit, search, selectedDay, selectedGate]);
+  }, [pagination.page, pagination.limit, search, selectedDay, selectedGate, dateRange]);
 
   useEffect(() => {
     if (isAdmin) {
@@ -148,10 +157,15 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
     setSearch("");
     setSelectedDay("all");
     setSelectedGate("all");
+    setDateRange({ startDate: "", endDate: "" });
     setPagination((prev) => ({ ...prev, page: 1 }));
   };
 
-  const hasActiveFilters = search.trim() !== "" || selectedDay !== "all" || selectedGate !== "all";
+  const hasActiveFilters =
+    search.trim() !== "" ||
+    selectedDay !== "all" ||
+    selectedGate !== "all" ||
+    Boolean(dateRange.startDate || dateRange.endDate);
 
   // Gate options dynamically gathered from summary + standard gates
   const gateOptions = Array.from(
@@ -249,80 +263,94 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
       </div>
 
       {/* Filter Toolbar */}
-      <div className="p-4 rounded-2xl bg-[#16112c] border border-white/[0.08] shadow-lg flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-        {/* Search Input */}
-        <div className="relative flex-1">
-          <Search className="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-white/40" />
-          <Input
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
+      <div className="p-4 rounded-2xl bg-[#16112c] border border-white/[0.08] shadow-lg flex flex-col gap-3">
+        <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+          {/* Search Input */}
+          <div className="relative flex-1">
+            <Search className="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-white/40" />
+            <Input
+              value={search}
+              onChange={(e) => {
+                setSearch(e.target.value);
+                setPagination((p) => ({ ...p, page: 1 }));
+              }}
+              placeholder="Search by Ticket Number, Holder Name, Pass ID..."
+              className="pl-9 bg-[#140f26] border-white/10 text-white text-xs h-9 placeholder:text-white/30"
+            />
+          </div>
+
+          {/* Day Filter */}
+          <div className="w-full md:w-52">
+            <Select
+              value={selectedDay}
+              onValueChange={(val) => {
+                setSelectedDay(val);
+                setPagination((p) => ({ ...p, page: 1 }));
+              }}
+            >
+              <SelectTrigger className="w-full bg-[#140f26] border-white/10 text-white text-xs h-9">
+                <SelectValue placeholder="All Dates" />
+              </SelectTrigger>
+              <SelectContent className="bg-[#140f26] border-white/10 text-white">
+                <SelectItem value="all">All Festival Dates</SelectItem>
+                <SelectItem value="1">
+                  {day1Config?.name || "Day 1"} {day1Config?.isActive ? "(Active)" : "(Decision Pending)"}
+                </SelectItem>
+                <SelectItem value="2">{day2Config?.name || "Day 2"} (Active)</SelectItem>
+                <SelectItem value="3">{day3Config?.name || "Day 3"} (Active)</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* Gate Filter */}
+          <div className="w-full md:w-40">
+            <Select
+              value={selectedGate}
+              onValueChange={(val) => {
+                setSelectedGate(val);
+                setPagination((p) => ({ ...p, page: 1 }));
+              }}
+            >
+              <SelectTrigger className="w-full bg-[#140f26] border-white/10 text-white text-xs h-9">
+                <SelectValue placeholder="All Gates" />
+              </SelectTrigger>
+              <SelectContent className="bg-[#140f26] border-white/10 text-white">
+                <SelectItem value="all">All Gates</SelectItem>
+                {gateOptions.map((g) => (
+                  <SelectItem key={g} value={g}>
+                    {g}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* Clear Filters Button */}
+          {hasActiveFilters && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={handleClearFilters}
+              className="cursor-pointer text-xs text-white/60 hover:text-white hover:bg-white/10 h-9 px-3 gap-1.5"
+            >
+              <FilterX className="size-3.5" />
+              Clear
+            </Button>
+          )}
+        </div>
+
+        {/* Date-Range Filter: Filter by Entry Timestamp */}
+        <div className="pt-2 border-t border-white/[0.06]">
+          <AdminDateRangeFilter
+            value={dateRange}
+            onChange={(r) => {
+              setDateRange(r);
               setPagination((p) => ({ ...p, page: 1 }));
             }}
-            placeholder="Search by Ticket Number, Holder Name, Pass ID..."
-            className="pl-9 bg-[#140f26] border-white/10 text-white text-xs h-9 placeholder:text-white/30"
+            label="Entry Date"
           />
         </div>
-
-        {/* Day Filter */}
-        <div className="w-full md:w-52">
-          <Select
-            value={selectedDay}
-            onValueChange={(val) => {
-              setSelectedDay(val);
-              setPagination((p) => ({ ...p, page: 1 }));
-            }}
-          >
-            <SelectTrigger className="w-full bg-[#140f26] border-white/10 text-white text-xs h-9">
-              <SelectValue placeholder="All Dates" />
-            </SelectTrigger>
-            <SelectContent className="bg-[#140f26] border-white/10 text-white">
-              <SelectItem value="all">All Festival Dates</SelectItem>
-              <SelectItem value="1">
-                {day1Config?.name || "Day 1"} {day1Config?.isActive ? "(Active)" : "(Decision Pending)"}
-              </SelectItem>
-              <SelectItem value="2">{day2Config?.name || "Day 2"} (Active)</SelectItem>
-              <SelectItem value="3">{day3Config?.name || "Day 3"} (Active)</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-
-        {/* Gate Filter */}
-        <div className="w-full md:w-40">
-          <Select
-            value={selectedGate}
-            onValueChange={(val) => {
-              setSelectedGate(val);
-              setPagination((p) => ({ ...p, page: 1 }));
-            }}
-          >
-            <SelectTrigger className="w-full bg-[#140f26] border-white/10 text-white text-xs h-9">
-              <SelectValue placeholder="All Gates" />
-            </SelectTrigger>
-            <SelectContent className="bg-[#140f26] border-white/10 text-white">
-              <SelectItem value="all">All Gates</SelectItem>
-              {gateOptions.map((g) => (
-                <SelectItem key={g} value={g}>
-                  {g}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-
-        {/* Clear Filters Button */}
-        {hasActiveFilters && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            onClick={handleClearFilters}
-            className="cursor-pointer text-xs text-white/60 hover:text-white hover:bg-white/10 h-9 px-3 gap-1.5"
-          >
-            <FilterX className="size-3.5" />
-            Clear
-          </Button>
-        )}
       </div>
 
       {/* Entry Records Table */}
@@ -470,7 +498,7 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
 
         {/* Pagination Footer */}
         {pagination.totalPages > 1 && (
-          <div className="p-3 bg-[#140f26] border-t border-white/[0.08] flex items-center justify-between text-xs text-white/60">
+          <div className="p-3 bg-[#140f26] border-t border-white/[0.08] flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-white/60">
             <div>
               Showing{" "}
               <span className="font-semibold text-white">
@@ -483,33 +511,13 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
               of <span className="font-semibold text-white">{pagination.total}</span> records
             </div>
 
-            <div className="flex items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setPagination((p) => ({ ...p, page: p.page - 1 }))}
-                disabled={pagination.page <= 1}
-                className="h-7 px-2 cursor-pointer border-white/10 text-white hover:bg-white/10"
-              >
-                <ChevronLeft className="size-3.5 mr-1" />
-                Previous
-              </Button>
-
-              <span className="px-2">
-                Page {pagination.page} of {pagination.totalPages}
-              </span>
-
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setPagination((p) => ({ ...p, page: p.page + 1 }))}
-                disabled={pagination.page >= pagination.totalPages}
-                className="h-7 px-2 cursor-pointer border-white/10 text-white hover:bg-white/10"
-              >
-                Next
-                <ChevronRight className="size-3.5 ml-1" />
-              </Button>
-            </div>
+            <AdminPaginationControls
+              currentPage={pagination.page}
+              totalPages={pagination.totalPages}
+              onPageChange={(p) => setPagination((prev) => ({ ...prev, page: p }))}
+              prevLabel="Previous"
+              nextLabel="Next"
+            />
           </div>
         )}
       </div>

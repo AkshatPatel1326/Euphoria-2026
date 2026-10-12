@@ -164,11 +164,14 @@ export function AdminSponsorsTab({ isAdmin }: AdminSponsorsTabProps) {
 
     setIsSubmitting(true);
     try {
+      const trimmedTier = formTier.trim();
+      const trimmedCategory = formCategory.trim();
+
       const payload = {
         name: formName.trim(),
         logoUrl: formLogoUrl.trim(),
-        tier: formTier.trim() || undefined,
-        category: formCategory.trim() || undefined,
+        tier: trimmedTier ? trimmedTier : null,
+        category: trimmedCategory ? trimmedCategory : null,
         displayOrder: Number(formDisplayOrder) || 0,
         isActive: formIsActive,
       };

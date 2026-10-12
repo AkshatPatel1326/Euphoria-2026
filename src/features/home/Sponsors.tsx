@@ -379,6 +379,22 @@ export function Sponsors() {
                         <h4 className="text-base sm:text-lg font-bold text-white group-hover:text-euphoria-gold transition-colors duration-200 mt-4 text-center z-10">
                           {sponsor.name}
                         </h4>
+
+                        {/* Optional Tier & Category Badges */}
+                        {(Boolean(sponsor.tier?.trim()) || Boolean(sponsor.category?.trim())) && (
+                          <div className="flex flex-wrap items-center justify-center gap-1.5 mt-2 z-10">
+                            {sponsor.tier?.trim() && (
+                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] sm:text-[11px] font-semibold tracking-wide uppercase bg-euphoria-gold/10 text-euphoria-gold border border-euphoria-gold/30 backdrop-blur-sm">
+                                {sponsor.tier.trim()}
+                              </span>
+                            )}
+                            {sponsor.category?.trim() && (
+                              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] sm:text-[11px] font-semibold tracking-wide uppercase bg-purple-500/15 text-purple-300 border border-purple-500/30 backdrop-blur-sm">
+                                {sponsor.category.trim()}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </motion.div>
                     </div>
                   ))}

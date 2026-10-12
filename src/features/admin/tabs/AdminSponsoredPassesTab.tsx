@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
+import { AdminPaginationControls } from "@/components/ui/pagination";
 import {
   Dialog,
   DialogContent,
@@ -927,30 +928,18 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
 
             {/* Pagination Controls */}
             {historyData.totalPages > 1 && (
-              <div className="flex items-center justify-between pt-2">
-                <span className="text-xs text-white/50">
-                  Page {historyPage} of {historyData.totalPages} ({historyData.total} total)
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-2 text-xs text-white/50">
+                <span>
+                  Showing page {historyPage} of {historyData.totalPages} ({historyData.total} total)
                 </span>
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={historyPage <= 1}
-                    onClick={() => setHistoryPage((p) => Math.max(1, p - 1))}
-                    className="border-white/10 text-white/70 text-xs h-8"
-                  >
-                    <ChevronLeft className="size-3.5" />
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={historyPage >= historyData.totalPages}
-                    onClick={() => setHistoryPage((p) => p + 1)}
-                    className="border-white/10 text-white/70 text-xs h-8"
-                  >
-                    <ChevronRight className="size-3.5" />
-                  </Button>
-                </div>
+                <AdminPaginationControls
+                  currentPage={historyPage}
+                  totalPages={historyData.totalPages}
+                  onPageChange={setHistoryPage}
+                  isLoading={isLoadingHistory}
+                  prevLabel="Prev"
+                  nextLabel="Next"
+                />
               </div>
             )}
           </CardContent>

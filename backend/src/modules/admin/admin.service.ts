@@ -18,6 +18,7 @@ import {
   buildUnifiedRegistrationStatusFilter,
   buildUnifiedPassStatusFilter,
 } from "./admin-status";
+import { EasebuzzService } from "../payments/easebuzz.service";
 import type {
   JwtUserPayload,
   AdminOverviewStats,
@@ -232,6 +233,72 @@ export class AdminService {
   }
 
   /**
+   * Converts input date strings (e.g. YYYY-MM-DD) in Asia/Kolkata timezone (UTC+05:30)
+   * into UTC Date boundaries for database comparison:
+   * - startDate: Beginning of day in Asia/Kolkata (00:00:00.000 IST).
+   * - endDate: Beginning of the following day in Asia/Kolkata (exclusive upper bound).
+   *
+   * Throws HttpError(400) if a date string is malformed or if endDate is earlier than startDate.
+   */
+  public static parseKolkataDateRange(
+    startDateStr?: string,
+    endDateStr?: string
+  ): { gte?: Date; lt?: Date } | null {
+    if (!startDateStr && !endDateStr) {
+      return null;
+    }
+
+    const parseKolkataDayBoundary = (str: string, isEnd: boolean): Date => {
+      const trimmed = str.trim();
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+      if (match) {
+        const year = parseInt(match[1], 10);
+        const month = parseInt(match[2], 10);
+        const day = parseInt(match[3], 10);
+
+        if (month < 1 || month > 12 || day < 1 || day > 31) {
+          throw new HttpError(`Invalid calendar date: "${trimmed}". Expected valid YYYY-MM-DD.`, 400);
+        }
+
+        const dayOffset = isEnd ? 1 : 0;
+        // In Asia/Kolkata (UTC+5:30), 00:00:00 IST is UTC - 330 minutes
+        const utcTimestamp = Date.UTC(year, month - 1, day + dayOffset, 0, 0, 0, 0) - (330 * 60 * 1000);
+        const d = new Date(utcTimestamp);
+        if (isNaN(d.getTime())) {
+          throw new HttpError(`Invalid date: "${trimmed}".`, 400);
+        }
+        return d;
+      }
+
+      const parsed = new Date(trimmed);
+      if (isNaN(parsed.getTime())) {
+        throw new HttpError(`Invalid date format: "${trimmed}". Expected YYYY-MM-DD format.`, 400);
+      }
+      return parsed;
+    };
+
+    let gte: Date | undefined;
+    let lt: Date | undefined;
+
+    if (startDateStr && startDateStr.trim()) {
+      gte = parseKolkataDayBoundary(startDateStr, false);
+    }
+
+    if (endDateStr && endDateStr.trim()) {
+      lt = parseKolkataDayBoundary(endDateStr, true);
+    }
+
+    if (gte && lt && lt <= gte) {
+      throw new HttpError("End date must not be earlier than start date.", 400);
+    }
+
+    const result: { gte?: Date; lt?: Date } = {};
+    if (gte) result.gte = gte;
+    if (lt) result.lt = lt;
+    return result;
+  }
+
+  /**
    * Builds Prisma where input for registration queries.
    */
   private static buildRegistrationWhere(
@@ -277,6 +344,13 @@ export class AdminService {
 
     if (query.paymentStatus) {
       conditions.push({ payment: { status: query.paymentStatus } });
+    }
+
+    if (query.startDate || query.endDate) {
+      const dateRange = this.parseKolkataDateRange(query.startDate, query.endDate);
+      if (dateRange) {
+        conditions.push({ createdAt: dateRange });
+      }
     }
 
     if (query.search && query.search.trim() !== "") {
@@ -470,6 +544,13 @@ export class AdminService {
       conditions.push({ payment: { status: query.paymentStatus } });
     }
 
+    if (query.startDate || query.endDate) {
+      const dateRange = this.parseKolkataDateRange(query.startDate, query.endDate);
+      if (dateRange) {
+        conditions.push({ createdAt: dateRange });
+      }
+    }
+
     if (query.search && query.search.trim() !== "") {
       const s = query.search.trim();
       conditions.push({
@@ -583,7 +664,7 @@ export class AdminService {
 
   /**
    * Updates pass purchase status (Admin-only).
-   * Auto-syncs payment if confirmed.
+   * Verified payment is strictly required before setting status to CONFIRMED.
    */
   public static async updatePassPurchaseStatus(
     id: string,
@@ -596,36 +677,99 @@ export class AdminService {
 
     const purchase = await prisma.passPurchase.findUnique({
       where: { id },
-      include: { payment: true },
+      include: {
+        pass: true,
+        payment: true,
+        holders: { orderBy: { holderIndex: "asc" } },
+      },
     });
 
     if (!purchase) {
       throw new HttpError("Pass purchase not found.", 404);
     }
 
-    const result = await prisma.$transaction(async (tx) => {
-      // Payment history remains an immutable record of actual payment attempts.
-      // Admin manual status action only modifies the pass order status.
+    // If attempting to confirm, perform authoritative payment verification
+    let winningAttempt: any = null;
+    if (newStatus === RegistrationStatus.CONFIRMED) {
+      // 1. If already confirmed and payment is SUCCESS, return idempotently
+      if (
+        purchase.status === RegistrationStatus.CONFIRMED &&
+        purchase.payment?.status === PaymentStatus.SUCCESS
+      ) {
+        return this.sanitizePurchase(purchase) as unknown as PassPurchaseDetail;
+      }
 
-      const updated = await tx.passPurchase.update({
+      // 2. Perform authoritative multi-attempt verification
+      const verification = await EasebuzzService.verifyOrderPayment(id, "PASS");
+
+      if (verification.decision === "ALREADY_CONFIRMED") {
+        return this.sanitizePurchase(purchase) as unknown as PassPurchaseDetail;
+      }
+
+      if (!verification.eligible) {
+        throw new HttpError(verification.message, 422);
+      }
+
+      winningAttempt = verification.winningAttempt;
+    }
+
+    await prisma.$transaction(async (tx) => {
+      // 1. Update PassPurchase status
+      await tx.passPurchase.update({
         where: { id },
         data: { status: newStatus },
-        include: { pass: true, payment: true },
       });
 
+      // 2. If CONFIRMED and winning attempt verified, reconcile Payment record
+      if (newStatus === RegistrationStatus.CONFIRMED && winningAttempt && purchase.payment) {
+        const priorHistory = Array.isArray((purchase.payment.gatewayResponse as any)?.history)
+          ? (purchase.payment.gatewayResponse as any).history
+          : [];
+
+        await tx.payment.update({
+          where: { id: purchase.payment.id },
+          data: {
+            status: PaymentStatus.SUCCESS,
+            transactionId: winningAttempt.transactionId,
+            gatewayReference: winningAttempt.easepayid || purchase.payment.gatewayReference,
+            paidAt: winningAttempt.verifiedAt ? new Date(winningAttempt.verifiedAt) : new Date(),
+            gatewayResponse: {
+              ...(typeof purchase.payment.gatewayResponse === "object"
+                ? (purchase.payment.gatewayResponse as any)
+                : {}),
+              history: priorHistory,
+              manualVerificationAudit: {
+                verifiedAt: new Date().toISOString(),
+                adminId: currentUser.id,
+                adminEmail: currentUser.email,
+                winningTxnid: winningAttempt.transactionId,
+                easepayid: winningAttempt.easepayid,
+              },
+            },
+          },
+        });
+      }
+
+      // 3. Provision QR tokens and ticket numbers for holders if CONFIRMED
       if (newStatus === RegistrationStatus.CONFIRMED) {
         await PassQrService.provisionPassHolders(id, tx);
       }
-
-      return updated as unknown as PassPurchaseDetail;
     });
 
     if (newStatus === RegistrationStatus.CONFIRMED) {
-      // STEP 9: Automatic Festival Pass QR Email Delivery Hook (Safe / Simulated when disabled)
-      await PassQrEmailService.automaticDeliveryHook(id);
+      // Automatic Festival Pass QR Email Delivery Hook (Safe / Simulated when disabled)
+      // Only trigger if any holder in this purchase has not yet received their QR email
+      const refreshed = await prisma.passPurchase.findUnique({
+        where: { id },
+        include: { holders: true },
+      });
+      const unnotifiedHolders = (refreshed?.holders || []).filter((h) => !h.qrEmailSent);
+      if (unnotifiedHolders.length > 0) {
+        await PassQrEmailService.automaticDeliveryHook(id);
+      }
     }
 
-    return result;
+    return this.getPassPurchaseById(id, currentUser);
   }
 
   /**
@@ -832,10 +976,12 @@ export class AdminService {
     if (currentUser.role !== Role.ADMIN) {
       throw new HttpError("Access denied. Admin privileges required.", 403);
     }
+    const isResend = Boolean(options?.isResend);
     const resolvedCustomEmail = options?.customRecipientEmail || options?.recipientEmail;
     return await PassQrEmailService.deliverPassHolderQrEmail(holderId, {
       customRecipientEmail: resolvedCustomEmail,
-      isResend: options?.isResend,
+      isResend,
+      deliveryMethod: isResend ? "RESEND" : "MANUAL",
     });
   }
 
@@ -864,7 +1010,9 @@ export class AdminService {
     if (currentUser.role !== Role.ADMIN) {
       throw new HttpError("Access denied. Admin privileges required.", 403);
     }
-    return await PassQrEmailService.deliverOrderAllQrEmails(purchaseId);
+    return await PassQrEmailService.deliverOrderAllQrEmails(purchaseId, {
+      deliveryMethod: "MANUAL",
+    });
   }
 
   // Alias for backward compatibility
@@ -887,6 +1035,8 @@ export class AdminService {
       day?: number;
       gate?: string;
       search?: string;
+      startDate?: string;
+      endDate?: string;
     }
   ) {
     if (currentUser.role !== Role.ADMIN) {
@@ -898,6 +1048,13 @@ export class AdminService {
     const skip = (page - 1) * limit;
 
     const where: Prisma.PassEntryWhereInput = {};
+
+    if (query.startDate || query.endDate) {
+      const entryRange = this.parseKolkataDateRange(query.startDate, query.endDate);
+      if (entryRange) {
+        where.enteredAt = entryRange;
+      }
+    }
 
     if (typeof query.day === "number" && !isNaN(query.day)) {
       where.day = query.day;
@@ -996,6 +1153,8 @@ export class AdminService {
       search?: string;
       filter?: string; // "all" | "qr_ready" | "missing_email" | "confirmed" | "unconfirmed"
       status?: string; // pass purchase status filter
+      emailSentFrom?: string;
+      emailSentTo?: string;
     }
   ) {
     if (currentUser.role !== Role.ADMIN) {
@@ -1007,6 +1166,17 @@ export class AdminService {
     const skip = (page - 1) * limit;
 
     const where: Prisma.PassHolderWhereInput = {};
+
+    if (query.emailSentFrom || query.emailSentTo) {
+      const emailRange = this.parseKolkataDateRange(query.emailSentFrom, query.emailSentTo);
+      if (emailRange) {
+        where.qrEmailSent = true;
+        where.qrEmailSentAt = {
+          not: null,
+          ...emailRange,
+        };
+      }
+    }
 
     const passPurchaseWhere: Prisma.PassPurchaseWhereInput = {};
 
@@ -1034,10 +1204,15 @@ export class AdminService {
           where.email = { contains: "@" };
           passPurchaseWhere.status = RegistrationStatus.CONFIRMED;
           break;
+        case "not_eligible":
         case "missing_email":
           where.OR = [
             { email: "" },
             { NOT: { email: { contains: "@" } } },
+            { isActive: false },
+            { ticketNumber: null },
+            { qrToken: null },
+            { passPurchase: { status: { not: RegistrationStatus.CONFIRMED } } },
           ];
           break;
         case "confirmed":
@@ -1213,7 +1388,9 @@ export class AdminService {
 
     for (const id of holderIds) {
       try {
-        const res = await PassQrEmailService.deliverPassHolderQrEmail(id);
+        const res = await PassQrEmailService.deliverPassHolderQrEmail(id, {
+          deliveryMethod: "BULK_MANUAL",
+        });
         if (res.success) {
           sent++;
           results.push({
@@ -1326,7 +1503,9 @@ export class AdminService {
 
     for (const h of eligibleHolders) {
       try {
-        const res = await PassQrEmailService.deliverPassHolderQrEmail(h.id);
+        const res = await PassQrEmailService.deliverPassHolderQrEmail(h.id, {
+          deliveryMethod: "BULK_MANUAL",
+        });
         if (res.success) {
           sent++;
           results.push({

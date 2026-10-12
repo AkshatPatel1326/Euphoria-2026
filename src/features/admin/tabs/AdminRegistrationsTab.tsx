@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { AdminPaginationControls } from "@/components/ui/pagination";
 import {
   getAdminUnifiedStatus,
   AdminStatusBadge,
@@ -42,6 +43,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { RegistrationDetailModal } from "../components/RegistrationDetailModal";
 import { AdminConfirmDialog } from "../components/AdminConfirmDialog";
+import { AdminDateRangeFilter, type DateRangeValue } from "../components/AdminDateRangeFilter";
 import { toast } from "sonner";
 import { parsePaymentHistory, formatPaymentDateTime } from "@/lib/payment-history";
 import {
@@ -105,6 +107,7 @@ export function AdminRegistrationsTab({
   const [selectedEventId, setSelectedEventId] = useState<string>("all");
   const [selectedCategoryId, setSelectedCategoryId] = useState<string>("all");
   const [selectedStatus, setSelectedStatus] = useState<string>("all");
+  const [dateRange, setDateRange] = useState<DateRangeValue>({ startDate: "", endDate: "" });
   const [page, setPage] = useState(1);
   const limit = 15;
 
@@ -168,6 +171,8 @@ export function AdminRegistrationsTab({
       if (selectedEventId !== "all") params.append("eventId", selectedEventId);
       if (selectedCategoryId !== "all") params.append("categoryId", selectedCategoryId);
       if (selectedStatus !== "all") params.append("status", selectedStatus);
+      if (dateRange.startDate) params.append("startDate", dateRange.startDate);
+      if (dateRange.endDate) params.append("endDate", dateRange.endDate);
       params.append("page", page.toString());
       params.append("limit", limit.toString());
 
@@ -179,7 +184,7 @@ export function AdminRegistrationsTab({
     } finally {
       setIsLoading(false);
     }
-  }, [debouncedSearch, selectedEventId, selectedCategoryId, selectedStatus, page]);
+  }, [debouncedSearch, selectedEventId, selectedCategoryId, selectedStatus, dateRange, page]);
 
   useEffect(() => {
     fetchRegistrations();
@@ -188,14 +193,26 @@ export function AdminRegistrationsTab({
   // Handle status update
   const handleUpdateStatus = async (registrationId: string, newStatus: RegistrationStatus) => {
     try {
-      await apiPatch(`/registrations/${registrationId}/status`, { status: newStatus });
-      toast.success(`Registration marked as ${newStatus.toLowerCase()}`);
+      const res = await apiPatch<{
+        status: string;
+        message: string;
+        data?: { registration?: AdminRegistration };
+      }>(`/registrations/${registrationId}/status`, { status: newStatus });
+      toast.success(res?.message || `Registration marked as ${newStatus.toLowerCase()}`);
       fetchRegistrations();
       onDataChanged?.();
 
       // If active modal is open for this reg, update it
       if (activeReg?.id === registrationId) {
-        setActiveReg((prev) => (prev ? { ...prev, status: newStatus } : null));
+        setActiveReg((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: newStatus,
+                ...(res?.data?.registration ? res.data.registration : {}),
+              }
+            : null
+        );
       }
     } catch (err: any) {
       toast.error(err.message || "Failed to update registration status");
@@ -238,7 +255,8 @@ export function AdminRegistrationsTab({
       if (search.trim()) params.append("search", search.trim());
       if (selectedEventId !== "all") params.append("eventId", selectedEventId);
       if (selectedCategoryId !== "all") params.append("categoryId", selectedCategoryId);
-      if (selectedStatus !== "all") params.append("status", selectedStatus);
+      if (dateRange.startDate) params.append("startDate", dateRange.startDate);
+      if (dateRange.endDate) params.append("endDate", dateRange.endDate);
 
       const res = await apiGet<ExportResponse>(`/admin/registrations/export?${params.toString()}`);
       const data = res.data.registrations;
@@ -351,6 +369,7 @@ export function AdminRegistrationsTab({
     setSelectedEventId("all");
     setSelectedCategoryId("all");
     setSelectedStatus("all");
+    setDateRange({ startDate: "", endDate: "" });
     setPage(1);
   };
 
@@ -358,7 +377,8 @@ export function AdminRegistrationsTab({
     (search.trim() !== "" ? 1 : 0) +
     (selectedEventId !== "all" ? 1 : 0) +
     (selectedCategoryId !== "all" ? 1 : 0) +
-    (selectedStatus !== "all" ? 1 : 0);
+    (selectedStatus !== "all" ? 1 : 0) +
+    (dateRange.startDate || dateRange.endDate ? 1 : 0);
 
   const hasActiveFilters = activeFilterCount > 0;
 
@@ -418,6 +438,13 @@ export function AdminRegistrationsTab({
       return (
         <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30">
           Failed {amount !== undefined ? `(₹${amount})` : ""}
+        </span>
+      );
+    }
+    if (status === "CANCELLED") {
+      return (
+        <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30">
+          Cancelled {amount !== undefined ? `(₹${amount})` : ""}
         </span>
       );
     }
@@ -719,6 +746,18 @@ export function AdminRegistrationsTab({
               ))}
             </SelectContent>
           </Select>
+        </div>
+
+        {/* Date-Range Filter */}
+        <div className="pt-2 border-t border-white/[0.06]">
+          <AdminDateRangeFilter
+            value={dateRange}
+            onChange={(r) => {
+              setDateRange(r);
+              setPage(1);
+            }}
+            label="Registration Date"
+          />
         </div>
       </div>
 
@@ -1193,26 +1232,14 @@ export function AdminRegistrationsTab({
               )}
             </div>
             {pagination.totalPages > 1 && (
-              <div className="flex items-center gap-1.5">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={page <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="h-7 px-2.5 text-xs border-white/[0.12] bg-white/[0.04] text-white hover:bg-white/[0.08]"
-                >
-                  <ChevronLeft className="size-3.5 mr-1" /> Prev
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={page >= pagination.totalPages}
-                  onClick={() => setPage((p) => p + 1)}
-                  className="h-7 px-2.5 text-xs border-white/[0.12] bg-white/[0.04] text-white hover:bg-white/[0.08]"
-                >
-                  Next <ChevronRight className="size-3.5 ml-1" />
-                </Button>
-              </div>
+              <AdminPaginationControls
+                currentPage={page}
+                totalPages={pagination.totalPages}
+                onPageChange={setPage}
+                isLoading={isLoading}
+                prevLabel="Prev"
+                nextLabel="Next"
+              />
             )}
           </div>
         )}

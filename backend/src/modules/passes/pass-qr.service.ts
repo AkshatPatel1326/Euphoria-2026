@@ -242,6 +242,7 @@ export class PassQrService {
         ticketNumber = candidate;
       }
 
+      let qrGeneratedAt = holder.qrGeneratedAt;
       let qrToken = holder.qrToken;
       if (needsToken) {
         let candidate = generateQrToken();
@@ -251,6 +252,7 @@ export class PassQrService {
           exists = await db.passHolder.findUnique({ where: { qrToken: candidate } });
         }
         qrToken = candidate;
+        qrGeneratedAt = new Date();
       }
 
       await db.passHolder.update({
@@ -258,6 +260,7 @@ export class PassQrService {
         data: {
           ticketNumber,
           qrToken,
+          qrGeneratedAt: qrGeneratedAt || (qrToken ? new Date() : null),
           isActive: true,
         },
       });
@@ -328,6 +331,7 @@ export class PassQrService {
         ticketNumber = candidate;
       }
 
+      let qrGeneratedAt = holder.qrGeneratedAt;
       let qrToken = holder.qrToken;
       if (needsToken) {
         let candidate = generateQrToken();
@@ -335,6 +339,7 @@ export class PassQrService {
           candidate = generateQrToken();
         }
         qrToken = candidate;
+        qrGeneratedAt = new Date();
       }
 
       await prisma.passHolder.update({
@@ -342,6 +347,7 @@ export class PassQrService {
         data: {
           ticketNumber,
           qrToken,
+          qrGeneratedAt: qrGeneratedAt || (qrToken ? new Date() : null),
           isActive: true,
         },
       });

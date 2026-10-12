@@ -4,6 +4,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { AdminPaginationControls } from "@/components/ui/pagination";
+import { formatDeliveryDateTime } from "@/lib/payment-history";
 import {
   Select,
   SelectContent,
@@ -46,12 +48,71 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  History,
+  Clock,
 } from "lucide-react";
 import { apiGet, apiPost } from "@/lib/api";
 import { toast } from "sonner";
 import type { AdminPassHolderItem, AdminPassHoldersResponse } from "@/types/admin";
 import { MobileFestivalPass } from "@/features/passes/components/MobileFestivalPass";
 import { AdminEventQrDeliverySection } from "@/features/admin/components/AdminEventQrDeliverySection";
+import { AdminDateRangeFilter, type DateRangeValue } from "@/features/admin/components/AdminDateRangeFilter";
+
+function getDeliveryMethodInfo(
+  holder: AdminPassHolderItem,
+  sessionSent?: { status: string; message: string; timestamp: Date; isResend?: boolean }
+) {
+  if (!holder.qrEmailSent && !sessionSent) {
+    return null;
+  }
+
+  const logs = Array.isArray(holder.qrDeliveryLogs) ? holder.qrDeliveryLogs : [];
+  const latestLog = logs.length > 0 ? logs[logs.length - 1] : null;
+
+  let methodKey = latestLog?.method || holder.qrDeliveryMethod;
+
+  if (sessionSent) {
+    methodKey = sessionSent.isResend ? "RESEND" : (methodKey || "MANUAL");
+  }
+
+  if (!methodKey && (holder.qrEmailSent || sessionSent)) {
+    methodKey = "HISTORICAL_UNKNOWN";
+  }
+
+  switch (methodKey) {
+    case "AUTOMATIC":
+      return {
+        label: "Automatic",
+        badgeClass: "bg-blue-500/15 text-blue-300 border-blue-500/30",
+        tooltip: "Automatically delivered upon order confirmation",
+      };
+    case "MANUAL":
+      return {
+        label: "Manual",
+        badgeClass: "bg-indigo-500/15 text-indigo-300 border-indigo-500/30",
+        tooltip: "Individually dispatched by administrator",
+      };
+    case "BULK_MANUAL":
+      return {
+        label: "Bulk manual",
+        badgeClass: "bg-purple-500/15 text-purple-300 border-purple-500/30",
+        tooltip: "Dispatched via admin bulk QR delivery",
+      };
+    case "RESEND":
+      return {
+        label: "Resend",
+        badgeClass: "bg-amber-500/15 text-amber-300 border-amber-500/30",
+        tooltip: "Re-delivered to pass holder",
+      };
+    case "HISTORICAL_UNKNOWN":
+    default:
+      return {
+        label: "Historical method unknown",
+        badgeClass: "bg-slate-500/15 text-slate-300 border-slate-500/30",
+        tooltip: "Delivered prior to granular method tracking",
+      };
+  }
+}
 
 interface AdminQrDeliveryTabProps {
   isAdmin: boolean;
@@ -73,6 +134,7 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [selectedFilter, setSelectedFilter] = useState<string>("qr_pending");
+  const [emailDateRange, setEmailDateRange] = useState<DateRangeValue>({ startDate: "", endDate: "" });
   const [page, setPage] = useState(1);
   const limit = 15;
 
@@ -109,6 +171,9 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
   const [viewQrDataUrl, setViewQrDataUrl] = useState<string | null>(null);
   const [isLoadingViewQr, setIsLoadingViewQr] = useState(false);
   const [copiedTicket, setCopiedTicket] = useState(false);
+
+  // 1b. View Delivery History & Logs
+  const [viewingHistoryHolder, setViewingHistoryHolder] = useState<AdminPassHolderItem | null>(null);
 
   // 2. Individual Send QR
   const [individualSendHolder, setIndividualSendHolder] = useState<AdminPassHolderItem | null>(null);
@@ -305,6 +370,8 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
       const params = new URLSearchParams();
       if (debouncedSearch) params.append("search", debouncedSearch);
       if (selectedFilter !== "all") params.append("filter", selectedFilter);
+      if (emailDateRange.startDate) params.append("emailSentFrom", emailDateRange.startDate);
+      if (emailDateRange.endDate) params.append("emailSentTo", emailDateRange.endDate);
       params.append("page", page.toString());
       params.append("limit", limit.toString());
 
@@ -318,7 +385,7 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, [debouncedSearch, selectedFilter, page]);
+  }, [debouncedSearch, selectedFilter, emailDateRange, page]);
 
   useEffect(() => {
     fetchPassHolders();
@@ -891,56 +958,69 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
       </Card>
 
       {/* ── Search, Filters & Bulk Actions Bar ── */}
-      <div className="p-4 rounded-2xl bg-[#16112c] border border-white/[0.08] shadow-lg flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
-        {/* Search Input */}
-        <div className="relative flex-1">
-          <Search className="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-white/40" />
-          <Input
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by holder name, email, ticket number, order ID..."
-            className="pl-9 bg-[#140f26] border-white/10 text-white text-xs h-9 placeholder:text-white/30"
-          />
+      <div className="p-4 rounded-2xl bg-[#16112c] border border-white/[0.08] shadow-lg flex flex-col gap-3">
+        <div className="flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+          {/* Search Input */}
+          <div className="relative flex-1">
+            <Search className="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-white/40" />
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search by holder name, email, ticket number, order ID..."
+              className="pl-9 bg-[#140f26] border-white/10 text-white text-xs h-9 placeholder:text-white/30"
+            />
+          </div>
+
+          {/* Filter Dropdown */}
+          <div className="w-full md:w-64">
+            <Select
+              value={selectedFilter}
+              onValueChange={(val) => {
+                setSelectedFilter(val);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger className="w-full bg-[#140f26] border-white/10 text-white text-xs h-9">
+                <SelectValue placeholder="Filter Holders" />
+              </SelectTrigger>
+              <SelectContent className="bg-[#140f26] border-white/10 text-white text-xs">
+                <SelectItem value="all">All Pass Holders ({summary.totalHolders})</SelectItem>
+                <SelectItem value="qr_sent">QR Email Sent ({summary.qrEmailsSentCount})</SelectItem>
+                <SelectItem value="qr_pending">QR Email Pending ({summary.qrPendingCount})</SelectItem>
+                <SelectItem value="not_eligible">Not Eligible for QR Delivery ({summary.missingEmailCount})</SelectItem>
+                <SelectItem value="qr_ready">All QR Ready ({summary.qrReadyCount})</SelectItem>
+                <SelectItem value="confirmed">Confirmed Orders ({summary.confirmedCount})</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* Multi-Select Action: Send Selected */}
+          <Button
+            type="button"
+            disabled={selectedHolderIds.size === 0}
+            onClick={() => setIsConfirmSelectedOpen(true)}
+            className={`cursor-pointer font-semibold text-xs h-9 gap-1.5 transition-all ${
+              selectedHolderIds.size > 0
+                ? "bg-purple-600 hover:bg-purple-500 text-white shadow-md shadow-purple-500/25"
+                : "bg-white/[0.05] text-white/30 border border-white/10 cursor-not-allowed"
+            }`}
+          >
+            <Send className="size-3.5" />
+            Send Selected ({selectedHolderIds.size})
+          </Button>
         </div>
 
-        {/* Filter Dropdown */}
-        <div className="w-full md:w-64">
-          <Select
-            value={selectedFilter}
-            onValueChange={(val) => {
-              setSelectedFilter(val);
+        {/* Date-Range Filter: Filter by Email Sent Date */}
+        <div className="pt-2 border-t border-white/[0.06]">
+          <AdminDateRangeFilter
+            value={emailDateRange}
+            onChange={(r) => {
+              setEmailDateRange(r);
               setPage(1);
             }}
-          >
-            <SelectTrigger className="w-full bg-[#140f26] border-white/10 text-white text-xs h-9">
-              <SelectValue placeholder="Filter Holders" />
-            </SelectTrigger>
-            <SelectContent className="bg-[#140f26] border-white/10 text-white text-xs">
-              <SelectItem value="qr_pending">QR Pending ({summary.qrPendingCount})</SelectItem>
-              <SelectItem value="qr_sent">QR Sent ({summary.qrEmailsSentCount})</SelectItem>
-              <SelectItem value="all">All Pass Holders ({summary.totalHolders})</SelectItem>
-              <SelectItem value="qr_ready">All QR Ready ({summary.qrReadyCount})</SelectItem>
-              <SelectItem value="confirmed">Confirmed Orders ({summary.confirmedCount})</SelectItem>
-              <SelectItem value="missing_email">Missing / Invalid Email ({summary.missingEmailCount})</SelectItem>
-              <SelectItem value="unconfirmed">Pending / Unconfirmed</SelectItem>
-            </SelectContent>
-          </Select>
+            label="Email Sent Date"
+          />
         </div>
-
-        {/* Multi-Select Action: Send Selected */}
-        <Button
-          type="button"
-          disabled={selectedHolderIds.size === 0}
-          onClick={() => setIsConfirmSelectedOpen(true)}
-          className={`cursor-pointer font-semibold text-xs h-9 gap-1.5 transition-all ${
-            selectedHolderIds.size > 0
-              ? "bg-purple-600 hover:bg-purple-500 text-white shadow-md shadow-purple-500/25"
-              : "bg-white/[0.05] text-white/30 border border-white/10 cursor-not-allowed"
-          }`}
-        >
-          <Send className="size-3.5" />
-          Send Selected ({selectedHolderIds.size})
-        </Button>
       </div>
 
       {/* ── Active Selection Toolbar ── */}
@@ -977,7 +1057,7 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
                 Pass Holder
               </TableHead>
               <TableHead className="text-[11px] font-bold uppercase tracking-wider text-white/50">
-                Ticket Number
+                Ticket & QR Timestamp
               </TableHead>
               <TableHead className="text-[11px] font-bold uppercase tracking-wider text-white/50">
                 Order & Status
@@ -1011,8 +1091,8 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
                     <Users className="size-8 text-white/20" />
                     <p className="text-sm font-semibold text-white/80">No pass holders found</p>
                     <p className="text-xs text-white/40 max-w-sm">
-                      {search.trim() || selectedFilter !== "all"
-                        ? "No pass holders match your selected search or filter criteria."
+                      {search.trim() || selectedFilter !== "all" || emailDateRange.startDate || emailDateRange.endDate
+                        ? "No pass holders match your selected search, filter, or date criteria."
                         : "No festival pass holders are currently registered in the database."}
                     </p>
                   </div>
@@ -1066,21 +1146,38 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
                       </div>
                     </TableCell>
 
-                    {/* Ticket Number */}
+                    {/* Ticket Number & Authoritative QR Generation Timestamp */}
                     <TableCell>
                       {holder.ticketNumber ? (
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-mono text-xs font-semibold text-cyan-300 bg-cyan-500/10 border border-cyan-500/20 px-2 py-0.5 rounded select-all">
-                            {holder.ticketNumber}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => handleCopyTicket(holder.ticketNumber!)}
-                            className="size-6 rounded flex items-center justify-center hover:bg-white/10 text-white/40 hover:text-white transition-colors cursor-pointer"
-                            title="Copy ticket number"
-                          >
-                            <Copy className="size-3" />
-                          </button>
+                        <div className="space-y-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="font-mono text-xs font-semibold text-cyan-300 bg-cyan-500/10 border border-cyan-500/20 px-2 py-0.5 rounded select-all">
+                              {holder.ticketNumber}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleCopyTicket(holder.ticketNumber!)}
+                              className="size-6 rounded flex items-center justify-center hover:bg-white/10 text-white/40 hover:text-white transition-colors cursor-pointer"
+                              title="Copy ticket number"
+                            >
+                              <Copy className="size-3" />
+                            </button>
+                          </div>
+                          {holder.qrGeneratedAt && formatDeliveryDateTime(holder.qrGeneratedAt) ? (
+                            <span
+                              className="text-[10px] text-white/60 block font-mono whitespace-nowrap"
+                              title={`Authoritative QR Generation Timestamp: ${new Date(holder.qrGeneratedAt).toLocaleString("en-IN")}`}
+                            >
+                              QR Gen: {formatDeliveryDateTime(holder.qrGeneratedAt)}
+                            </span>
+                          ) : (
+                            <span
+                              className="text-[10px] text-white/35 block font-mono italic"
+                              title="QR creation timestamp was not recorded in historical database entries"
+                            >
+                              QR Gen: Unrecorded (Historical)
+                            </span>
+                          )}
                         </div>
                       ) : (
                         <span className="text-xs text-white/30 font-mono italic">Not assigned</span>
@@ -1133,18 +1230,62 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
                       )}
                     </TableCell>
 
-                    {/* Delivery Status */}
+                    {/* Delivery Status, Method Badge & Timestamp */}
                     <TableCell>
                       {isSent ? (
-                        <div className="space-y-0.5">
-                          <span className="text-[11px] font-semibold text-purple-300 bg-purple-500/10 border border-purple-500/20 px-2 py-0.5 rounded inline-block">
-                            Sent
-                          </span>
-                          {sentTimestamp && (
-                            <span className="text-[9px] text-white/40 block">
-                              {sentTimestamp.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-[11px] font-semibold text-purple-300 bg-purple-500/10 border border-purple-500/20 px-2 py-0.5 rounded inline-block">
+                              Sent
+                            </span>
+                            {(() => {
+                              const methodInfo = getDeliveryMethodInfo(holder, sessionSent);
+                              if (!methodInfo) return null;
+                              return (
+                                <Badge
+                                  variant="outline"
+                                  className={`text-[10px] font-medium border px-1.5 py-0 ${methodInfo.badgeClass}`}
+                                  title={methodInfo.tooltip}
+                                >
+                                  {methodInfo.label}
+                                </Badge>
+                              );
+                            })()}
+                          </div>
+                          {sentTimestamp && formatDeliveryDateTime(sentTimestamp) && (
+                            <span className="text-[10px] text-white/50 block font-mono whitespace-nowrap">
+                              {formatDeliveryDateTime(sentTimestamp)}
                             </span>
                           )}
+                          {(() => {
+                            const logs = Array.isArray(holder.qrDeliveryLogs)
+                              ? holder.qrDeliveryLogs
+                              : typeof holder.qrDeliveryLogs === "string"
+                              ? (() => {
+                                  try {
+                                    const parsed = JSON.parse(holder.qrDeliveryLogs);
+                                    return Array.isArray(parsed) ? parsed : [];
+                                  } catch {
+                                    return [];
+                                  }
+                                })()
+                              : [];
+
+                            if (logs.length > 0) {
+                              return (
+                                <button
+                                  type="button"
+                                  onClick={() => setViewingHistoryHolder(holder)}
+                                  className="text-[9.5px] text-purple-300 hover:text-white bg-purple-500/15 hover:bg-purple-500/30 border border-purple-500/30 px-1.5 py-0.5 rounded font-mono flex items-center gap-1 cursor-pointer transition-colors"
+                                  title="View complete delivery history audit trail"
+                                >
+                                  <History className="size-3 text-purple-400" />
+                                  {logs.length} {logs.length === 1 ? "log entry" : "logs"}
+                                </button>
+                              );
+                            }
+                            return null;
+                          })()}
                         </div>
                       ) : isEligible ? (
                         <span className="text-xs text-white/60">Ready to dispatch</span>
@@ -1206,35 +1347,14 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
             of <span className="font-semibold text-white">{pagination.total}</span> pass holders
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              disabled={pagination.page <= 1 || isLoading}
-              className="h-8 px-2.5 text-xs border-white/10 hover:bg-white/10 text-white cursor-pointer"
-            >
-              <ChevronLeft className="size-3.5 mr-1" />
-              Previous
-            </Button>
-
-            <span className="px-2 text-xs font-mono text-white/70">
-              {pagination.page} / {pagination.totalPages}
-            </span>
-
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
-              disabled={pagination.page >= pagination.totalPages || isLoading}
-              className="h-8 px-2.5 text-xs border-white/10 hover:bg-white/10 text-white cursor-pointer"
-            >
-              Next
-              <ChevronRight className="size-3.5 ml-1" />
-            </Button>
-          </div>
+          <AdminPaginationControls
+            currentPage={page}
+            totalPages={pagination.totalPages}
+            onPageChange={setPage}
+            isLoading={isLoading}
+            prevLabel="Previous"
+            nextLabel="Next"
+          />
         </div>
       </div>
 
@@ -1280,6 +1400,11 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
                     {copiedTicket ? <Check className="size-3 text-emerald-400" /> : <Copy className="size-3 text-white/40" />}
                   </button>
                 </div>
+                {viewingHolder.qrGeneratedAt && formatDeliveryDateTime(new Date(viewingHolder.qrGeneratedAt)) && (
+                  <p className="text-[11px] text-white/50 font-mono">
+                    QR Generated: {formatDeliveryDateTime(new Date(viewingHolder.qrGeneratedAt))}
+                  </p>
+                )}
               </div>
             </div>
           ) : (
@@ -1788,6 +1913,187 @@ export function AdminQrDeliveryTab({ isAdmin }: AdminQrDeliveryTabProps) {
                   Resend QR
                 </>
               )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* ─────────────────────────────────────────────────────────────
+          7. DELIVERY HISTORY & AUDIT TRAIL DIALOG
+      ───────────────────────────────────────────────────────────── */}
+      <Dialog
+        open={!!viewingHistoryHolder}
+        onOpenChange={(open) => !open && setViewingHistoryHolder(null)}
+      >
+        <DialogContent className="sm:max-w-lg bg-[#0e0a1a] border border-white/10 text-white p-5">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold flex items-center gap-2 text-white">
+              <History className="size-4 text-purple-400" />
+              QR Delivery Audit History
+            </DialogTitle>
+            <DialogDescription className="text-xs text-white/50">
+              Audit log of all QR email delivery attempts for {viewingHistoryHolder?.fullName}.
+            </DialogDescription>
+          </DialogHeader>
+
+          {viewingHistoryHolder && (
+            <div className="space-y-3 py-2 text-xs">
+              {/* Holder summary card */}
+              <div className="p-3 rounded-xl bg-[#140f26] border border-white/[0.08] grid grid-cols-2 gap-2 text-[11px] font-mono">
+                <div>
+                  <span className="text-white/40 block text-[10px]">Pass Holder</span>
+                  <span className="text-white font-semibold">{viewingHistoryHolder.fullName}</span>
+                </div>
+                <div>
+                  <span className="text-white/40 block text-[10px]">Ticket Number</span>
+                  <span className="text-cyan-300 font-semibold">{viewingHistoryHolder.ticketNumber || "N/A"}</span>
+                </div>
+                <div>
+                  <span className="text-white/40 block text-[10px]">Recipient Email</span>
+                  <span className="text-pink-300">{viewingHistoryHolder.email}</span>
+                </div>
+                <div>
+                  <span className="text-white/40 block text-[10px]">QR Generated At</span>
+                  <span className="text-white/70">
+                    {viewingHistoryHolder.qrGeneratedAt && formatDeliveryDateTime(viewingHistoryHolder.qrGeneratedAt)
+                      ? formatDeliveryDateTime(viewingHistoryHolder.qrGeneratedAt)
+                      : "Unrecorded (Historical)"}
+                  </span>
+                </div>
+              </div>
+
+              {/* Log items */}
+              {(() => {
+                const logs = Array.isArray(viewingHistoryHolder.qrDeliveryLogs)
+                  ? viewingHistoryHolder.qrDeliveryLogs
+                  : typeof viewingHistoryHolder.qrDeliveryLogs === "string"
+                  ? (() => {
+                      try {
+                        const parsed = JSON.parse(viewingHistoryHolder.qrDeliveryLogs);
+                        return Array.isArray(parsed) ? parsed : [];
+                      } catch {
+                        return [];
+                      }
+                    })()
+                  : [];
+
+                if (logs.length === 0) {
+                  return (
+                    <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.08] space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-white">Historical Single Delivery</span>
+                        <Badge variant="outline" className="text-[10px] bg-slate-500/15 text-slate-300 border-slate-500/30">
+                          Historical method unknown
+                        </Badge>
+                      </div>
+                      <div className="text-[11px] text-white/60 space-y-1 font-mono">
+                        <div className="flex justify-between">
+                          <span className="text-white/40">Delivered At:</span>
+                          <span>
+                            {viewingHistoryHolder.qrEmailSentAt && formatDeliveryDateTime(viewingHistoryHolder.qrEmailSentAt)
+                              ? formatDeliveryDateTime(viewingHistoryHolder.qrEmailSentAt)
+                              : "Timestamp unrecorded"}
+                          </span>
+                        </div>
+                        <div className="flex justify-between">
+                          <span className="text-white/40">Recipient:</span>
+                          <span>{viewingHistoryHolder.email}</span>
+                        </div>
+                      </div>
+                      <p className="text-[10px] text-white/40 italic pt-1 border-t border-white/[0.05]">
+                        This pass received QR delivery prior to granular delivery method audit logging.
+                      </p>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                    {logs.map((log: any, idx: number) => {
+                      let badgeClass = "bg-slate-500/15 text-slate-300 border-slate-500/30";
+                      let methodLabel = log.method || "Historical method unknown";
+                      if (log.method === "AUTOMATIC") {
+                        badgeClass = "bg-blue-500/15 text-blue-300 border-blue-500/30";
+                        methodLabel = "Automatic";
+                      } else if (log.method === "MANUAL") {
+                        badgeClass = "bg-indigo-500/15 text-indigo-300 border-indigo-500/30";
+                        methodLabel = "Manual";
+                      } else if (log.method === "BULK_MANUAL") {
+                        badgeClass = "bg-purple-500/15 text-purple-300 border-purple-500/30";
+                        methodLabel = "Bulk manual";
+                      } else if (log.method === "RESEND") {
+                        badgeClass = "bg-amber-500/15 text-amber-300 border-amber-500/30";
+                        methodLabel = "Resend";
+                      }
+
+                      return (
+                        <div
+                          key={idx}
+                          className="p-3 rounded-xl bg-[#140f26] border border-white/[0.08] space-y-1.5 text-[11px]"
+                        >
+                          <div className="flex items-center justify-between">
+                            <span className="font-semibold text-white flex items-center gap-1.5">
+                              <span className="size-4 rounded-full bg-purple-500/20 text-purple-300 text-[10px] flex items-center justify-center font-mono">
+                                {idx + 1}
+                              </span>
+                              Attempt #{idx + 1}
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <Badge variant="outline" className={`text-[10px] ${badgeClass}`}>
+                                {methodLabel}
+                              </Badge>
+                              <Badge
+                                variant="outline"
+                                className={`text-[9px] font-bold ${
+                                  log.status === "SENT" || log.status === "SIMULATED"
+                                    ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/30"
+                                    : "bg-red-500/10 text-red-400 border-red-500/30"
+                                }`}
+                              >
+                                {log.status || "SENT"}
+                              </Badge>
+                            </div>
+                          </div>
+
+                          <div className="font-mono text-[10px] text-white/60 space-y-0.5 pl-5">
+                            <div className="flex justify-between">
+                              <span className="text-white/40">Timestamp:</span>
+                              <span className="text-white/80">
+                                {formatDeliveryDateTime(log.timestamp) || new Date(log.timestamp).toLocaleString("en-IN")}
+                              </span>
+                            </div>
+                            <div className="flex justify-between">
+                              <span className="text-white/40">Recipient:</span>
+                              <span className="text-pink-300">{log.recipient}</span>
+                            </div>
+                            {log.isCustomRecipient && (
+                              <span className="text-amber-300/80 text-[9px] block">
+                                * Dispatched to custom recipient address
+                              </span>
+                            )}
+                            {log.error && (
+                              <p className="text-red-400 text-[10px] pt-1">
+                                Error: {log.error}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
+          <DialogFooter className="border-t border-white/10 pt-3">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setViewingHistoryHolder(null)}
+              className="w-full border-white/10 hover:bg-white/10 text-white text-xs h-9 cursor-pointer"
+            >
+              Close
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -167,6 +167,19 @@ export interface AdminPassHolder {
   hasQr?: boolean;
   qrEmailSent?: boolean;
   qrEmailSentAt?: string | null;
+  qrGeneratedAt?: string | null;
+  qrDeliveryMethod?: "AUTOMATIC" | "MANUAL" | "BULK_MANUAL" | "RESEND" | "HISTORICAL_UNKNOWN" | string | null;
+  qrDeliveryLogs?: Array<{
+    timestamp: string;
+    method: string;
+    recipient: string;
+    isCustomRecipient?: boolean;
+    isResend?: boolean;
+    status: string;
+    error?: string;
+  }> | null;
+  qrEmailStatus?: string | null;
+  qrEmailSendCount?: number | null;
   createdAt?: string;
 }
 

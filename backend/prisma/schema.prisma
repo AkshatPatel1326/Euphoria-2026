@@ -75,6 +75,13 @@ enum ContactStatus {
   ARCHIVED
 }
 
+enum QrDeliveryStatus {
+  UNKNOWN
+  NOT_SENT
+  SENT
+  FAILED
+}
+
 // ─────────────────────────────────────────────────────────────
 // USER & AUTHENTICATION
 // ─────────────────────────────────────────────────────────────
@@ -192,6 +199,7 @@ model Event {
 
   // Option selection rules (for multi-discipline events like Power Lifting)
   allowMultipleOptions Boolean @default(true)
+  variants             Json?
 
   // Relations
   schedules     Schedule[]
@@ -379,11 +387,14 @@ model Registration {
   selectedOptions RegistrationOption[]
 
   // Event QR & Entry credentials (ONLY for supported single-admission events: Standup Comedy & Magic Show)
-  qrToken       String?     @unique
-  isActive      Boolean     @default(true)
-  qrEmailSent   Boolean     @default(false)
-  qrEmailSentAt DateTime?
-  eventEntry    EventEntry?
+  qrToken          String?           @unique
+  isActive         Boolean           @default(true)
+  qrEmailSent      Boolean           @default(false)
+  qrEmailSentAt    DateTime?
+  qrEmailStatus    QrDeliveryStatus? @default(NOT_SENT)
+  qrEmailSendCount Int?              @default(0)
+  qrEmailMessageId String?
+  eventEntry       EventEntry?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -544,8 +555,14 @@ model PassHolder {
   qrToken        String?      @unique
   isActive       Boolean      @default(true)
 
-  qrEmailSent    Boolean      @default(false)
-  qrEmailSentAt  DateTime?
+  qrEmailSent      Boolean           @default(false)
+  qrEmailSentAt    DateTime?
+  qrEmailStatus    QrDeliveryStatus? @default(NOT_SENT)
+  qrEmailSendCount Int?              @default(0)
+  qrEmailMessageId String?
+  qrGeneratedAt    DateTime?
+  qrDeliveryMethod String?
+  qrDeliveryLogs   Json?
 
   entries        PassEntry[]
 

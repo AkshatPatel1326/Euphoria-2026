@@ -244,6 +244,8 @@ export class ManualPassService {
         },
       });
 
+      const now = new Date();
+
       // Create active PassHolder with secure QR credentials
       const holder = await tx.passHolder.create({
         data: {
@@ -254,6 +256,7 @@ export class ManualPassService {
           phone: phone,
           ticketNumber: ticketNumber,
           qrToken: qrToken,
+          qrGeneratedAt: now,
           isActive: true,
         },
       });
@@ -283,7 +286,9 @@ export class ManualPassService {
     let deliveryStatus: "SIMULATED" | "SENT" | "FAILED" = "SIMULATED";
     try {
       if (holder && holder.id && holder.email && PassQrEmailService.isValidEmail(holder.email)) {
-        const deliveryRes = await PassQrEmailService.deliverPassHolderQrEmail(holder.id);
+        const deliveryRes = await PassQrEmailService.deliverPassHolderQrEmail(holder.id, {
+          deliveryMethod: "MANUAL",
+        });
         deliveryStatus = deliveryRes.status;
       }
     } catch (emailErr: any) {

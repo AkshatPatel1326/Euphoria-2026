@@ -1,11 +1,18 @@
 import { prisma } from "../../lib/prisma";
 import { HttpError } from "../../lib/errors";
-import { RegistrationStatus } from "../../../generated/prisma/client";
+import { RegistrationStatus, QrDeliveryStatus as DbQrDeliveryStatus } from "../../../generated/prisma/client";
 import { isQrEmailDeliveryEnabled } from "../../config/qrEmailConfig";
 import { PassQrService } from "./pass-qr.service";
 import nodemailer from "nodemailer";
 
 export type QrDeliveryStatus = "SIMULATED" | "SENT" | "FAILED";
+export type QrDeliveryMethodType =
+  | "AUTOMATIC"
+  | "MANUAL"
+  | "BULK_MANUAL"
+  | "RESEND"
+  | "HISTORICAL_UNKNOWN";
+
 export type QrDeliveryResultCode =
   | "READY_SIMULATED"
   | "SENT"
@@ -28,8 +35,10 @@ export interface SingleQrDeliveryResult {
   email: string;
   isCustomRecipient: boolean;
   isResend: boolean;
+  deliveryMethod?: QrDeliveryMethodType;
   qrEmailSent?: boolean;
   qrEmailSentAt?: Date | null;
+  qrGeneratedAt?: Date | null;
   preview?: {
     subject: string;
     recipient: string;
@@ -96,6 +105,7 @@ export class PassQrEmailService {
     options?: {
       customRecipientEmail?: string;
       isResend?: boolean;
+      deliveryMethod?: "AUTOMATIC" | "MANUAL" | "BULK_MANUAL" | "RESEND";
     }
   ): Promise<SingleQrDeliveryResult> {
     if (!holderId || typeof holderId !== "string" || holderId.trim() === "") {
@@ -161,6 +171,9 @@ export class PassQrEmailService {
     }
 
     const isResend = Boolean(options?.isResend);
+    const deliveryMethod: "AUTOMATIC" | "MANUAL" | "BULK_MANUAL" | "RESEND" =
+      options?.deliveryMethod || (isResend ? "RESEND" : "MANUAL");
+
     const orderIdentifier = holder.passPurchase.passNumber || holder.ticketNumber || holder.id;
     const subject = isResend
       ? `Euphoria 2026 — [Resend] Your Festival Pass Entry QR (${orderIdentifier})`
@@ -169,21 +182,42 @@ export class PassQrEmailService {
     // Check server-side safety switch:
     const deliveryEnabled = isQrEmailDeliveryEnabled();
 
+    const now = new Date();
+    const existingLogs = Array.isArray(holder.qrDeliveryLogs)
+      ? (holder.qrDeliveryLogs as any[])
+      : [];
+
+    const newLogEntry = {
+      timestamp: now.toISOString(),
+      method: deliveryMethod,
+      recipient: targetEmail,
+      isCustomRecipient,
+      isResend,
+      status: deliveryEnabled ? "SENT" : "SIMULATED",
+    };
+
+    const updatedLogs = [...existingLogs, newLogEntry];
+    const initialDeliveryMethod =
+      holder.qrDeliveryMethod || (deliveryMethod === "RESEND" ? "MANUAL" : deliveryMethod);
+
     if (!deliveryEnabled) {
       // ─────────────────────────────────────────────────────────────
       // SAFE SIMULATION MODE (Default / Current)
       // ZERO real emails sent.
       // ─────────────────────────────────────────────────────────────
       console.log(
-        `[QR EMAIL DELIVERY: SIMULATED] Recipient: ${targetEmail} | Holder: ${holder.fullName} | Ticket: ${holder.ticketNumber} | Order: ${holder.passPurchase.passNumber} | Custom: ${isCustomRecipient} | Resend: ${isResend} | (Real emails disabled: QR_PASS_EMAIL_ENABLED=false)`
+        `[QR EMAIL DELIVERY: SIMULATED] Recipient: ${targetEmail} | Holder: ${holder.fullName} | Ticket: ${holder.ticketNumber} | Order: ${holder.passPurchase.passNumber} | Method: ${deliveryMethod} | Custom: ${isCustomRecipient} | Resend: ${isResend} | (Real emails disabled: QR_PASS_EMAIL_ENABLED=false)`
       );
 
-      const now = new Date();
       await prisma.passHolder.update({
         where: { id: holder.id },
         data: {
           qrEmailSent: true,
           qrEmailSentAt: now,
+          qrDeliveryMethod: initialDeliveryMethod,
+          qrDeliveryLogs: updatedLogs,
+          qrEmailStatus: DbQrDeliveryStatus.SENT,
+          qrEmailSendCount: (holder.qrEmailSendCount || 0) + 1,
         },
       });
 
@@ -204,8 +238,10 @@ export class PassQrEmailService {
         email: targetEmail,
         isCustomRecipient,
         isResend,
+        deliveryMethod,
         qrEmailSent: true,
         qrEmailSentAt: now,
+        qrGeneratedAt: holder.qrGeneratedAt,
         preview: {
           subject,
           recipient: targetEmail,
@@ -359,15 +395,18 @@ export class PassQrEmailService {
       });
 
       console.log(
-        `[QR EMAIL DELIVERY: DISPATCHED] Real email successfully sent to ${targetEmail} for order ${orderIdentifier}`
+        `[QR EMAIL DELIVERY: DISPATCHED] Real email successfully sent to ${targetEmail} for order ${orderIdentifier} (Method: ${deliveryMethod})`
       );
 
-      const now = new Date();
       await prisma.passHolder.update({
         where: { id: holder.id },
         data: {
           qrEmailSent: true,
           qrEmailSentAt: now,
+          qrDeliveryMethod: initialDeliveryMethod,
+          qrDeliveryLogs: updatedLogs,
+          qrEmailStatus: DbQrDeliveryStatus.SENT,
+          qrEmailSendCount: (holder.qrEmailSendCount || 0) + 1,
         },
       });
 
@@ -385,14 +424,35 @@ export class PassQrEmailService {
         email: targetEmail,
         isCustomRecipient,
         isResend,
+        deliveryMethod,
         qrEmailSent: true,
         qrEmailSentAt: now,
+        qrGeneratedAt: holder.qrGeneratedAt,
       };
     } catch (err: any) {
       console.error(
         `[QR EMAIL DELIVERY: ERROR] Failed to send real email to ${targetEmail}:`,
         err?.message
       );
+
+      const failedLogEntry = {
+        timestamp: new Date().toISOString(),
+        method: deliveryMethod,
+        recipient: targetEmail,
+        isCustomRecipient,
+        isResend,
+        status: "FAILED",
+        error: err?.message || "SMTP error",
+      };
+
+      await prisma.passHolder.update({
+        where: { id: holder.id },
+        data: {
+          qrDeliveryLogs: [...existingLogs, failedLogEntry],
+          qrEmailStatus: DbQrDeliveryStatus.FAILED,
+        },
+      }).catch(() => {});
+
       throw new HttpError(`Failed to send QR email: ${err?.message || "SMTP error"}`, 500);
     }
   }
@@ -407,7 +467,12 @@ export class PassQrEmailService {
    * - Continues processing all other holders.
    * - Never fails the whole bulk operation due to one faulty holder.
    */
-  public static async deliverOrderAllQrEmails(purchaseId: string): Promise<BulkQrDeliveryResult> {
+  public static async deliverOrderAllQrEmails(
+    purchaseId: string,
+    options?: {
+      deliveryMethod?: "AUTOMATIC" | "MANUAL" | "BULK_MANUAL" | "RESEND";
+    }
+  ): Promise<BulkQrDeliveryResult> {
     if (!purchaseId || typeof purchaseId !== "string" || purchaseId.trim() === "") {
       throw new HttpError("Pass purchase ID is required", 400);
     }
@@ -443,6 +508,7 @@ export class PassQrEmailService {
     }> = [];
 
     let totalRealEmailsSent = 0;
+    const batchMethod = options?.deliveryMethod || "AUTOMATIC";
 
     for (const h of purchase.holders) {
       // Check 1: Email validity
@@ -498,7 +564,9 @@ export class PassQrEmailService {
 
       // Process eligible holder
       try {
-        const result = await this.deliverPassHolderQrEmail(h.id);
+        const result = await this.deliverPassHolderQrEmail(h.id, {
+          deliveryMethod: batchMethod,
+        });
         totalRealEmailsSent += result.realEmailsSent;
         processedHolders.push(result);
       } catch (err: any) {
@@ -516,7 +584,7 @@ export class PassQrEmailService {
     const deliveryEnabled = isQrEmailDeliveryEnabled();
 
     console.log(
-      `[QR BULK DELIVERY: ${deliveryEnabled ? "DISPATCHED" : "SIMULATED"}] Order ${purchase.passNumber} | Total: ${purchase.holders.length} | Processed: ${processedHolders.length} | Skipped: ${skippedHolders.length} | Real emails: ${totalRealEmailsSent}`
+      `[QR BULK DELIVERY: ${deliveryEnabled ? "DISPATCHED" : "SIMULATED"}] Order ${purchase.passNumber} | Total: ${purchase.holders.length} | Processed: ${processedHolders.length} | Skipped: ${skippedHolders.length} | Real emails: ${totalRealEmailsSent} | Method: ${batchMethod}`
     );
 
     return {
@@ -554,7 +622,9 @@ export class PassQrEmailService {
   public static async automaticDeliveryHook(purchaseId: string): Promise<BulkQrDeliveryResult | null> {
     try {
       console.log(`[QR EMAIL HOOK] Automatic QR email delivery hook triggered for order: ${purchaseId}`);
-      const result = await this.deliverOrderAllQrEmails(purchaseId);
+      const result = await this.deliverOrderAllQrEmails(purchaseId, {
+        deliveryMethod: "AUTOMATIC",
+      });
       console.log(`[QR EMAIL HOOK] Hook finished with status: ${result.status} (realEmailsSent: ${result.realEmailsSent})`);
       return result;
     } catch (err: any) {

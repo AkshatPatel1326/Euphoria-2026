@@ -13,6 +13,7 @@ import { VerificationService } from "../verification/verification.service";
 import { emailService } from "../verification/email.service";
 import { EventQrService, isEventQrSupported } from "../events/event-qr.service";
 import { EventQrEmailService } from "../events/event-qr-email.service";
+import { EasebuzzService } from "../payments/easebuzz.service";
 import type {
   CreateRegistrationInput,
   RegistrationDetail,
@@ -848,10 +849,35 @@ export class RegistrationService {
       );
     }
 
-    const result = await prisma.$transaction(async (tx) => {
-      // Payment history remains an immutable record of actual payment attempts.
-      // Admin manual status action only modifies the registration order status.
+    // If attempting to confirm, perform authoritative payment verification
+    let winningAttempt: any = null;
+    if (newStatus === RegistrationStatus.CONFIRMED) {
+      // 1. If already confirmed and payment is SUCCESS, return idempotently
+      if (
+        registration.status === RegistrationStatus.CONFIRMED &&
+        registration.payment?.status === PaymentStatus.SUCCESS
+      ) {
+        return registration as unknown as RegistrationDetail;
+      }
 
+      // 2. Perform authoritative multi-attempt verification
+      const verification = await EasebuzzService.verifyOrderPayment(
+        registrationId,
+        "REGISTRATION"
+      );
+
+      if (verification.decision === "ALREADY_CONFIRMED") {
+        return registration as unknown as RegistrationDetail;
+      }
+
+      if (!verification.eligible) {
+        throw new HttpError(verification.message, 422);
+      }
+
+      winningAttempt = verification.winningAttempt;
+    }
+
+    const result = await prisma.$transaction(async (tx) => {
       const updated = await tx.registration.update({
         where: { id: registrationId },
         data: { status: newStatus },
@@ -871,6 +897,36 @@ export class RegistrationService {
         },
       });
 
+      // Reconcile payment record if confirmed
+      if (newStatus === RegistrationStatus.CONFIRMED && winningAttempt && registration.payment) {
+        const priorHistory = Array.isArray((registration.payment.gatewayResponse as any)?.history)
+          ? (registration.payment.gatewayResponse as any).history
+          : [];
+
+        await tx.payment.update({
+          where: { id: registration.payment.id },
+          data: {
+            status: PaymentStatus.SUCCESS,
+            transactionId: winningAttempt.transactionId,
+            gatewayReference: winningAttempt.easepayid || registration.payment.gatewayReference,
+            paidAt: winningAttempt.verifiedAt ? new Date(winningAttempt.verifiedAt) : new Date(),
+            gatewayResponse: {
+              ...(typeof registration.payment.gatewayResponse === "object"
+                ? (registration.payment.gatewayResponse as any)
+                : {}),
+              history: priorHistory,
+              manualVerificationAudit: {
+                verifiedAt: new Date().toISOString(),
+                adminId: currentUser.id,
+                adminEmail: currentUser.email,
+                winningTxnid: winningAttempt.transactionId,
+                easepayid: winningAttempt.easepayid,
+              },
+            },
+          },
+        });
+      }
+
       if (newStatus === RegistrationStatus.CONFIRMED && isEventQrSupported(updated.eventId)) {
         await EventQrService.provisionEventRegistrationQr(registrationId, tx);
       }
@@ -879,7 +935,9 @@ export class RegistrationService {
     });
 
     if (newStatus === RegistrationStatus.CONFIRMED && isEventQrSupported(result.eventId)) {
-      await EventQrEmailService.automaticDeliveryHook(registrationId);
+      if (!registration.qrEmailSent) {
+        await EventQrEmailService.automaticDeliveryHook(registrationId);
+      }
     }
 
     return result;

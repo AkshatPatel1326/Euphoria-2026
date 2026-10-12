@@ -62,6 +62,8 @@ export const getRegistrationsHandler = async (
       participantCategory: req.query.participantCategory as any,
       page: req.query.page ? parseInt(req.query.page as string, 10) : 1,
       limit: req.query.limit ? parseInt(req.query.limit as string, 10) : 20,
+      startDate: req.query.startDate as string | undefined,
+      endDate: req.query.endDate as string | undefined,
     };
 
     const result = await AdminService.getRegistrations(req.user, query);
@@ -99,6 +101,8 @@ export const exportRegistrationsHandler = async (
       status: req.query.status as any,
       paymentStatus: req.query.paymentStatus as any,
       participantCategory: req.query.participantCategory as any,
+      startDate: req.query.startDate as string | undefined,
+      endDate: req.query.endDate as string | undefined,
     };
 
     const registrations = await AdminService.getRegistrationsForExport(
@@ -168,6 +172,8 @@ export const getPassPurchasesHandler = async (
       participantCategory: req.query.participantCategory as any,
       page: req.query.page ? parseInt(req.query.page as string, 10) : 1,
       limit: req.query.limit ? parseInt(req.query.limit as string, 10) : 20,
+      startDate: req.query.startDate as string | undefined,
+      endDate: req.query.endDate as string | undefined,
     };
 
     const result = await AdminService.getPassPurchases(req.user, query);
@@ -204,6 +210,8 @@ export const exportPassPurchasesHandler = async (
       status: req.query.status as any,
       paymentStatus: req.query.paymentStatus as any,
       participantCategory: req.query.participantCategory as any,
+      startDate: req.query.startDate as string | undefined,
+      endDate: req.query.endDate as string | undefined,
     };
 
     const passPurchases = await AdminService.getPassPurchasesForExport(
@@ -279,7 +287,10 @@ export const updatePassPurchaseStatusHandler = async (
 
     res.status(200).json({
       status: "success",
-      message: "Pass purchase status updated successfully.",
+      message:
+        status === RegistrationStatus.CONFIRMED
+          ? "Payment verified and pass purchase confirmed successfully."
+          : `Pass purchase status updated to ${status.toLowerCase()}.`,
       data: { passPurchase: updated },
     });
   } catch (error) {
@@ -509,7 +520,7 @@ export const getPassHoldersHandler = async (
       throw new HttpError("Authentication required.", 401);
     }
 
-    const { page, limit, search, filter, status } = req.query;
+    const { page, limit, search, filter, status, emailSentFrom, emailSentTo } = req.query;
 
     const result = await AdminService.getPassHolders(req.user, {
       page: page ? Number(page) : undefined,
@@ -517,6 +528,8 @@ export const getPassHoldersHandler = async (
       search: typeof search === "string" ? search : undefined,
       filter: typeof filter === "string" ? filter : undefined,
       status: typeof status === "string" ? status : undefined,
+      emailSentFrom: typeof emailSentFrom === "string" ? emailSentFrom : undefined,
+      emailSentTo: typeof emailSentTo === "string" ? emailSentTo : undefined,
     });
 
     res.status(200).json({
@@ -783,6 +796,14 @@ export const getPassEntriesHandler = async (
       typeof req.query.search === "string" && req.query.search.trim()
         ? req.query.search.trim()
         : undefined;
+    const startDate =
+      typeof req.query.startDate === "string" && req.query.startDate.trim()
+        ? req.query.startDate.trim()
+        : undefined;
+    const endDate =
+      typeof req.query.endDate === "string" && req.query.endDate.trim()
+        ? req.query.endDate.trim()
+        : undefined;
 
     const result = await AdminService.getPassEntries(req.user, {
       page,
@@ -790,6 +811,8 @@ export const getPassEntriesHandler = async (
       day,
       gate,
       search,
+      startDate,
+      endDate,
     });
 
     res.status(200).json({

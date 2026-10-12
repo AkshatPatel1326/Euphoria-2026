@@ -8,15 +8,12 @@ import type {
   PaymentStatus,
   AdminOverviewStats,
 } from "@/types/admin";
-import {
-  getAdminUnifiedStatus,
-  AdminStatusBadge,
-  ADMIN_STATUS_FILTER_OPTIONS,
-} from "@/lib/admin-status";
+import { ADMIN_STATUS_FILTER_OPTIONS } from "@/lib/admin-status";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { AdminPaginationControls } from "@/components/ui/pagination";
 import {
   Select,
   SelectContent,
@@ -49,6 +46,7 @@ import {
 } from "@/components/ui/dialog";
 import { PassPurchaseDetailModal } from "../components/PassPurchaseDetailModal";
 import { AdminConfirmDialog } from "../components/AdminConfirmDialog";
+import { AdminDateRangeFilter, type DateRangeValue } from "../components/AdminDateRangeFilter";
 import { toast } from "sonner";
 import { parsePaymentHistory, formatPaymentDateTime } from "@/lib/payment-history";
 import { generatePassPurchasesCsv, generateReferralCsv } from "@/lib/pass-csv-export";
@@ -75,10 +73,8 @@ import {
   Calendar,
   X,
   Users,
-  Send,
 } from "lucide-react";
 import { AdminPassHoldersTab } from "./AdminPassHoldersTab";
-import { AdminQrDeliveryTab } from "./AdminQrDeliveryTab";
 
 interface AdminPassesTabProps {
   isAdmin: boolean;
@@ -88,7 +84,7 @@ interface AdminPassesTabProps {
   onDataChanged?: () => void;
   overviewStats?: AdminOverviewStats | null;
   onPassPriceUpdated?: (updatedPass: AdminPass) => void;
-  initialSubSection?: "orders" | "holders" | "qr-delivery";
+  initialSubSection?: "orders" | "holders";
 }
 
 interface PassPurchasesResponse {
@@ -126,9 +122,9 @@ export function AdminPassesTab({
     );
   }
 
-  // Sub-Section State under Festival Pass (Orders / Holders / QR Delivery)
-  const [subSection, setSubSection] = useState<"orders" | "holders" | "qr-delivery">(
-    initialSubSection
+  // Sub-Section State under Festival Pass (Orders / Holders)
+  const [subSection, setSubSection] = useState<"orders" | "holders">(
+    initialSubSection === "holders" ? "holders" : "orders"
   );
 
   useEffect(() => {
@@ -142,7 +138,7 @@ export function AdminPassesTab({
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [selectedPassId, setSelectedPassId] = useState<string>("all");
   const [selectedStatus, setSelectedStatus] = useState<string>("all");
-  const [selectedDateFilter, setSelectedDateFilter] = useState<string>("all");
+  const [dateRange, setDateRange] = useState<DateRangeValue>({ startDate: "", endDate: "" });
   const [page, setPage] = useState(1);
   const limit = 15;
 
@@ -233,17 +229,17 @@ export function AdminPassesTab({
   const confirmedPassesCount =
     overviewStats?.passesByStatus?.confirmed ??
     purchases
-      .filter((p) => getAdminUnifiedStatus(p) === "CONFIRMED")
+      .filter((p) => p.status === "CONFIRMED")
       .reduce((sum, p) => sum + (p.quantity || 1), 0);
   const pendingPassesCount =
     overviewStats?.passesByStatus?.pending ??
     purchases
-      .filter((p) => getAdminUnifiedStatus(p) === "PENDING")
+      .filter((p) => p.status === "PENDING")
       .reduce((sum, p) => sum + (p.quantity || 1), 0);
   const failedOrCancelledPassesCount =
     overviewStats?.passesByStatus?.failedCancelled ??
     purchases
-      .filter((p) => getAdminUnifiedStatus(p) === "FAILED_CANCELLED")
+      .filter((p) => p.status === "CANCELLED" || p.status === "REJECTED")
       .reduce((sum, p) => sum + (p.quantity || 1), 0);
 
   // Detail Modal & Action Dialog State
@@ -286,6 +282,8 @@ export function AdminPassesTab({
       if (debouncedSearch) params.append("search", debouncedSearch);
       if (selectedPassId !== "all") params.append("passId", selectedPassId);
       if (selectedStatus !== "all") params.append("status", selectedStatus);
+      if (dateRange.startDate) params.append("startDate", dateRange.startDate);
+      if (dateRange.endDate) params.append("endDate", dateRange.endDate);
       params.append("page", page.toString());
       params.append("limit", limit.toString());
 
@@ -297,7 +295,7 @@ export function AdminPassesTab({
     } finally {
       setIsLoading(false);
     }
-  }, [debouncedSearch, selectedPassId, selectedStatus, page]);
+  }, [debouncedSearch, selectedPassId, selectedStatus, dateRange, page]);
 
   useEffect(() => {
     fetchPassPurchases();
@@ -306,13 +304,25 @@ export function AdminPassesTab({
   // Handle status update
   const handleUpdateStatus = async (purchaseId: string, newStatus: RegistrationStatus) => {
     try {
-      await apiPatch(`/admin/pass-purchases/${purchaseId}/status`, { status: newStatus });
-      toast.success(`Pass purchase marked as ${newStatus.toLowerCase()}`);
+      const res = await apiPatch<{
+        status: string;
+        message: string;
+        data?: { passPurchase?: AdminPassPurchase };
+      }>(`/admin/pass-purchases/${purchaseId}/status`, { status: newStatus });
+      toast.success(res?.message || `Pass purchase marked as ${newStatus.toLowerCase()}`);
       fetchPassPurchases();
       onDataChanged?.();
 
       if (activePurchase?.id === purchaseId) {
-        setActivePurchase((prev) => (prev ? { ...prev, status: newStatus } : null));
+        setActivePurchase((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: newStatus,
+                ...(res?.data?.passPurchase ? res.data.passPurchase : {}),
+              }
+            : null
+        );
       }
     } catch (err: any) {
       toast.error(err.message || "Failed to update pass purchase status");
@@ -353,36 +363,15 @@ export function AdminPassesTab({
       if (search.trim()) params.append("search", search.trim());
       if (selectedPassId !== "all") params.append("passId", selectedPassId);
       if (selectedStatus !== "all") params.append("status", selectedStatus);
+      if (dateRange.startDate) params.append("startDate", dateRange.startDate);
+      if (dateRange.endDate) params.append("endDate", dateRange.endDate);
 
       const res = await apiGet<ExportPassResponse>(`/admin/pass-purchases/export?${params.toString()}`);
-      let data = res.data.passPurchases;
+      const data = res.data.passPurchases;
 
       if (!data || data.length === 0) {
         toast.info("No pass purchases match current filters to export.");
         return;
-      }
-
-      // Preserve date filter on the dataset if active
-      if (selectedDateFilter !== "all") {
-        const now = new Date();
-        data = data.filter((p) => {
-          const pDate = new Date(p.createdAt);
-          if (selectedDateFilter === "today") {
-            return pDate.toDateString() === now.toDateString();
-          }
-          if (selectedDateFilter === "7days") {
-            return now.getTime() - pDate.getTime() <= 7 * 24 * 60 * 60 * 1000;
-          }
-          if (selectedDateFilter === "30days") {
-            return now.getTime() - pDate.getTime() <= 30 * 24 * 60 * 60 * 1000;
-          }
-          return true;
-        });
-
-        if (data.length === 0) {
-          toast.info("No pass purchases match current date filter to export.");
-          return;
-        }
       }
 
       const { csvContent, totalPassesCount } = generatePassPurchasesCsv(data);
@@ -459,7 +448,7 @@ export function AdminPassesTab({
     setDebouncedSearch("");
     setSelectedPassId("all");
     setSelectedStatus("all");
-    setSelectedDateFilter("all");
+    setDateRange({ startDate: "", endDate: "" });
     setPage(1);
   };
 
@@ -467,28 +456,100 @@ export function AdminPassesTab({
     (search.trim() !== "" ? 1 : 0) +
     (selectedPassId !== "all" ? 1 : 0) +
     (selectedStatus !== "all" ? 1 : 0) +
-    (selectedDateFilter !== "all" ? 1 : 0);
+    (dateRange.startDate || dateRange.endDate ? 1 : 0);
 
   const hasActiveFilters = activeFilterCount > 0;
 
-  // Date and client-side filtering for immediate response
-  const filteredPurchases = useMemo(() => {
-    if (selectedDateFilter === "all") return purchases;
-    const now = new Date();
-    return purchases.filter((p) => {
-      const pDate = new Date(p.createdAt);
-      if (selectedDateFilter === "today") {
-        return pDate.toDateString() === now.toDateString();
-      }
-      if (selectedDateFilter === "7days") {
-        return now.getTime() - pDate.getTime() <= 7 * 24 * 60 * 60 * 1000;
-      }
-      if (selectedDateFilter === "30days") {
-        return now.getTime() - pDate.getTime() <= 30 * 24 * 60 * 60 * 1000;
-      }
-      return true;
-    });
-  }, [purchases, selectedDateFilter]);
+  const filteredPurchases = purchases;
+
+  const renderOrderStatusBadge = (status: RegistrationStatus | string) => {
+    switch (status) {
+      case "CONFIRMED":
+        return (
+          <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 tracking-tight">
+            <CheckCircle className="size-3 mr-1 shrink-0" />
+            CONFIRMED
+          </span>
+        );
+      case "PENDING":
+        return (
+          <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-500/15 text-amber-400 border border-amber-500/30 tracking-tight">
+            <Clock className="size-3 mr-1 shrink-0" />
+            PENDING
+          </span>
+        );
+      case "CANCELLED":
+        return (
+          <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30 tracking-tight">
+            <XCircle className="size-3 mr-1 shrink-0" />
+            CANCELLED
+          </span>
+        );
+      case "REJECTED":
+        return (
+          <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-rose-500/15 text-rose-400 border border-rose-500/30 tracking-tight">
+            <Ban className="size-3 mr-1 shrink-0" />
+            REJECTED
+          </span>
+        );
+      default:
+        return (
+          <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-white/10 text-white/70 border border-white/20 tracking-tight">
+            {status}
+          </span>
+        );
+    }
+  };
+
+  const renderPaymentBadge = (status?: string) => {
+    switch (status) {
+      case "SUCCESS":
+        return (
+          <Badge
+            variant="outline"
+            className="border-emerald-500/30 text-emerald-300 bg-emerald-500/15 font-semibold text-[10px]"
+          >
+            Paid
+          </Badge>
+        );
+      case "CANCELLED":
+        return (
+          <Badge
+            variant="outline"
+            className="border-rose-500/30 text-rose-300 bg-rose-500/15 font-semibold text-[10px]"
+          >
+            Cancelled
+          </Badge>
+        );
+      case "FAILED":
+        return (
+          <Badge
+            variant="outline"
+            className="border-rose-500/30 text-rose-300 bg-rose-500/15 font-semibold text-[10px]"
+          >
+            Failed
+          </Badge>
+        );
+      case "PENDING":
+        return (
+          <Badge
+            variant="outline"
+            className="border-amber-500/30 text-amber-300 bg-amber-500/15 font-semibold text-[10px]"
+          >
+            Pending
+          </Badge>
+        );
+      default:
+        return (
+          <Badge
+            variant="outline"
+            className="border-white/[0.12] text-white/70 font-semibold text-[10px]"
+          >
+            {status || "Unpaid"}
+          </Badge>
+        );
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -519,24 +580,9 @@ export function AdminPassesTab({
           <Users className="size-3.5 text-cyan-400" />
           Pass Holders
         </button>
-
-        <button
-          type="button"
-          onClick={() => setSubSection("qr-delivery")}
-          className={`flex items-center gap-2 text-xs py-1.5 px-3 rounded-lg font-medium transition-all cursor-pointer ${
-            subSection === "qr-delivery"
-              ? "bg-white/[0.1] text-white shadow-xs font-semibold"
-              : "text-white/70 hover:text-white"
-          }`}
-        >
-          <Send className="size-3.5 text-purple-400" />
-          QR Delivery
-        </button>
       </div>
 
       {subSection === "holders" && <AdminPassHoldersTab isAdmin={isAdmin} />}
-
-      {subSection === "qr-delivery" && <AdminQrDeliveryTab isAdmin={isAdmin} />}
 
       {subSection === "orders" && (
         <div className="space-y-4">
@@ -781,8 +827,8 @@ export function AdminPassesTab({
           </div>
         </div>
 
-        {/* Dropdowns - Simplified to 3 dropdowns without redundant Payment status filter */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+        {/* Dropdowns */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
           {/* Pass Type Filter */}
           <Select
             value={selectedPassId}
@@ -823,28 +869,18 @@ export function AdminPassesTab({
               ))}
             </SelectContent>
           </Select>
+        </div>
 
-          {/* Date Filter */}
-          <Select
-            value={selectedDateFilter}
-            onValueChange={(val) => {
-              setSelectedDateFilter(val);
+        {/* Date-Range Filter */}
+        <div className="pt-2 border-t border-white/[0.06]">
+          <AdminDateRangeFilter
+            value={dateRange}
+            onChange={(r) => {
+              setDateRange(r);
               setPage(1);
             }}
-          >
-            <SelectTrigger className="h-8 text-xs bg-white/[0.03] border-white/[0.1] text-white">
-              <div className="flex items-center gap-1.5 truncate">
-                <Calendar className="size-3 text-white/50 shrink-0" />
-                <SelectValue placeholder="All Dates" />
-              </div>
-            </SelectTrigger>
-            <SelectContent className="bg-[#16112c] border-white/[0.1] text-white">
-              <SelectItem value="all">All Dates</SelectItem>
-              <SelectItem value="today">Today</SelectItem>
-              <SelectItem value="7days">Last 7 Days</SelectItem>
-              <SelectItem value="30days">Last 30 Days</SelectItem>
-            </SelectContent>
-          </Select>
+            label="Order Date"
+          />
         </div>
       </div>
 
@@ -929,7 +965,8 @@ export function AdminPassesTab({
                     {/* Status Badges & Actions */}
                     <div className="flex items-center justify-between pt-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
-                        <AdminStatusBadge record={purchase} />
+                        {renderOrderStatusBadge(purchase.status)}
+                        {renderPaymentBadge(purchase.payment?.status)}
                         {purchase.payment && (
                           <span className="text-[10px] text-white/45">
                             Last: {formatPaymentDateTime(parsePaymentHistory(purchase.payment, purchase.createdAt).lastPaymentAttempt)}
@@ -966,7 +1003,7 @@ export function AdminPassesTab({
                     <TableHead className="font-semibold text-white/80">Pass Type</TableHead>
                     <TableHead className="font-semibold text-white/80">Qty</TableHead>
                     <TableHead className="font-semibold text-white/80">Amount</TableHead>
-                    <TableHead className="font-semibold text-white/80">Status</TableHead>
+                    <TableHead className="font-semibold text-white/80">Order Status</TableHead>
                     <TableHead className="font-semibold text-white/80">Payment</TableHead>
                     <TableHead className="font-semibold text-white/80">Date</TableHead>
                     <TableHead className="font-semibold text-white/80 text-right">Actions</TableHead>
@@ -1016,24 +1053,15 @@ export function AdminPassesTab({
                           ₹{orderAmount}
                         </TableCell>
 
-                        {/* Status */}
+                        {/* Order Status */}
                         <TableCell className="whitespace-nowrap">
-                          <AdminStatusBadge record={purchase} />
+                          {renderOrderStatusBadge(purchase.status)}
                         </TableCell>
 
                         {/* Payment */}
                         <TableCell>
                           <div className="space-y-0.5">
-                            <Badge
-                              variant="outline"
-                              className={
-                                purchase.payment?.status === "SUCCESS"
-                                  ? "border-emerald-500/30 text-emerald-300 bg-emerald-500/15 font-semibold text-[10px]"
-                                  : "border-amber-500/30 text-amber-300 bg-amber-500/15 font-semibold text-[10px]"
-                              }
-                            >
-                              {purchase.payment?.status === "SUCCESS" ? "Paid" : "Pending"}
-                            </Badge>
+                            {renderPaymentBadge(purchase.payment?.status)}
                             {purchase.payment && (
                               <p className="text-[10px] text-white/45 whitespace-nowrap">
                                 Last: {formatPaymentDateTime(parsePaymentHistory(purchase.payment, purchase.createdAt).lastPaymentAttempt)}
@@ -1164,26 +1192,14 @@ export function AdminPassesTab({
               )}
             </div>
             {pagination.totalPages > 1 && (
-              <div className="flex items-center gap-1.5">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={page <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="h-7 px-2.5 text-xs border-white/[0.12] bg-white/[0.04] text-white hover:bg-white/[0.08]"
-                >
-                  <ChevronLeft className="size-3.5 mr-1" /> Prev
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={page >= pagination.totalPages}
-                  onClick={() => setPage((p) => p + 1)}
-                  className="h-7 px-2.5 text-xs border-white/[0.12] bg-white/[0.04] text-white hover:bg-white/[0.08]"
-                >
-                  Next <ChevronRight className="size-3.5 ml-1" />
-                </Button>
-              </div>
+              <AdminPaginationControls
+                currentPage={page}
+                totalPages={pagination.totalPages}
+                onPageChange={setPage}
+                isLoading={isLoading}
+                prevLabel="Prev"
+                nextLabel="Next"
+              />
             )}
           </div>
         )}

@@ -344,6 +344,8 @@ export interface AdminRegistrationQuery {
   participantCategory?: ParticipantCategory;
   page?: number;
   limit?: number;
+  startDate?: string;
+  endDate?: string;
 }
 
 export interface AdminPassPurchaseQuery {
@@ -354,6 +356,8 @@ export interface AdminPassPurchaseQuery {
   participantCategory?: ParticipantCategory;
   page?: number;
   limit?: number;
+  startDate?: string;
+  endDate?: string;
 }
 
 export interface PaginatedResult<T> {

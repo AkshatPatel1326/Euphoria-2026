@@ -440,7 +440,20 @@ export function AdminOverviewTab({
                         </p>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">
-                        <AdminStatusBadge record={purchase} />
+                        <span
+                          className={`inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold tracking-tight ${
+                            purchase.status === "CONFIRMED"
+                              ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/30"
+                              : purchase.status === "PENDING"
+                              ? "bg-amber-500/15 text-amber-400 border border-amber-500/30"
+                              : "bg-rose-500/15 text-rose-400 border border-rose-500/30"
+                          }`}
+                        >
+                          {purchase.status === "CONFIRMED" && <CheckCircle className="size-3 mr-1 shrink-0" />}
+                          {purchase.status === "PENDING" && <Clock className="size-3 mr-1 shrink-0" />}
+                          {purchase.status !== "CONFIRMED" && purchase.status !== "PENDING" && <XCircle className="size-3 mr-1 shrink-0" />}
+                          {purchase.status}
+                        </span>
                         <Button
                           size="icon"
                           variant="ghost"

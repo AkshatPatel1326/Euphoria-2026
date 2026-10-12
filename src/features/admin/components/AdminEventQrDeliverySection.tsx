@@ -4,6 +4,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
+import { AdminPaginationControls } from "@/components/ui/pagination";
+import { formatDeliveryDateTime } from "@/lib/payment-history";
 import {
   Select,
   SelectContent,
@@ -621,8 +623,8 @@ export function AdminEventQrDeliverySection() {
                               Provisioned
                             </span>
                             {isSent && (
-                              <p className="text-[10px] text-purple-300 font-medium">
-                                ✓ Sent {sentTimestamp ? `(${sentTimestamp.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })})` : ""}
+                              <p className="text-[10px] text-purple-300 font-medium whitespace-nowrap">
+                                ✓ Sent {sentTimestamp && formatDeliveryDateTime(sentTimestamp) ? `(${formatDeliveryDateTime(sentTimestamp)})` : ""}
                               </p>
                             )}
                           </div>
@@ -689,37 +691,18 @@ export function AdminEventQrDeliverySection() {
         </div>
 
         {/* Pagination Footer */}
-        <div className="p-3 border-t border-white/[0.08] flex items-center justify-between text-xs text-white/60">
+        <div className="p-3 border-t border-white/[0.08] flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-white/60">
           <span>
             Showing {registrations.length} of {pagination.total} registrations
           </span>
-          <div className="flex items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setPage((p) => Math.max(1, p - 1))}
-              disabled={page <= 1 || isLoading}
-              className="h-8 border-white/10 text-white text-xs cursor-pointer"
-            >
-              <ChevronLeft className="size-3.5 mr-1" />
-              Prev
-            </Button>
-            <span className="font-mono text-white/80">
-              {page} / {pagination.totalPages || 1}
-            </span>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setPage((p) => Math.min(pagination.totalPages, p + 1))}
-              disabled={page >= pagination.totalPages || isLoading}
-              className="h-8 border-white/10 text-white text-xs cursor-pointer"
-            >
-              Next
-              <ChevronRight className="size-3.5 ml-1" />
-            </Button>
-          </div>
+          <AdminPaginationControls
+            currentPage={page}
+            totalPages={pagination.totalPages}
+            onPageChange={setPage}
+            isLoading={isLoading}
+            prevLabel="Prev"
+            nextLabel="Next"
+          />
         </div>
       </Card>
 

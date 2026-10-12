@@ -4,6 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/com
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { AdminPaginationControls } from "@/components/ui/pagination";
 import {
   Table,
   TableBody,
@@ -797,30 +798,18 @@ export const AdminManualPassTab: React.FC<AdminManualPassTabProps> = ({ isAdmin 
 
             {/* Pagination Controls */}
             {totalPages > 1 && (
-              <div className="p-4 border-t border-white/[0.08] flex items-center justify-between text-xs text-white/60">
+              <div className="p-4 border-t border-white/[0.08] flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-white/60">
                 <span>
-                  Page {page} of {totalPages}
+                  Showing page {page} of {totalPages}
                 </span>
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={page <= 1}
-                    onClick={() => fetchHistory(page - 1)}
-                    className="border-white/10 text-white h-8 px-2 cursor-pointer disabled:opacity-30"
-                  >
-                    <ChevronLeft className="size-3.5" />
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={page >= totalPages}
-                    onClick={() => fetchHistory(page + 1)}
-                    className="border-white/10 text-white h-8 px-2 cursor-pointer disabled:opacity-30"
-                  >
-                    <ChevronRight className="size-3.5" />
-                  </Button>
-                </div>
+                <AdminPaginationControls
+                  currentPage={page}
+                  totalPages={totalPages}
+                  onPageChange={(p) => fetchHistory(p)}
+                  isLoading={isLoadingHistory}
+                  prevLabel="Prev"
+                  nextLabel="Next"
+                />
               </div>
             )}
           </CardContent>

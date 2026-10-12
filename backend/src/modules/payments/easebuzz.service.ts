@@ -36,6 +36,39 @@ function parsePaymentMode(mode?: string): PaymentMethod {
   return PaymentMethod.OTHER;
 }
 
+export type VerificationDecision =
+  | "VERIFIED_SUCCESS"
+  | "ALREADY_CONFIRMED"
+  | "PENDING"
+  | "FAILED"
+  | "CANCELLED"
+  | "AMOUNT_MISMATCH"
+  | "ASSOCIATION_MISMATCH"
+  | "CONFLICTING_TRANSACTIONS"
+  | "PROVIDER_UNAVAILABLE"
+  | "UNVERIFIABLE";
+
+export interface WinningAttemptDetails {
+  transactionId: string;
+  easepayid: string | null;
+  amount: number;
+  status: string;
+  mode?: string;
+  bankRefNum?: string;
+  verifiedAt: string;
+}
+
+export interface PaymentVerificationResult {
+  eligible: boolean;
+  decision: VerificationDecision;
+  message: string;
+  winningAttempt?: WinningAttemptDetails;
+  expectedAmount: number;
+  verifiedAmount?: number;
+  attemptsChecked: string[];
+  isFree?: boolean;
+}
+
 export class EasebuzzService {
   /**
    * Generates SHA-512 initiate hash according to official Easebuzz specifications:
@@ -229,6 +262,375 @@ export class EasebuzzService {
         errorMessage: err?.message || "Failed to communicate with Easebuzz S2S API",
       };
     }
+  }
+
+  /**
+   * Authoritative, read-only payment verification for an order (Festival Pass or Event Registration).
+   * Inspects all recorded payment attempts (current txnid + gatewayResponse.history).
+   * Validates gateway authoritative status, amount tolerance, and order association.
+   */
+  public static async verifyOrderPayment(
+    orderId: string,
+    orderType: "PASS" | "REGISTRATION",
+    providerVerificationFn?: (txnid: string) => Promise<{
+      verified: boolean;
+      status: string;
+      amount: number;
+      easepayid: string | null;
+      rawResponse?: Record<string, any>;
+      errorMessage?: string;
+    }>
+  ): Promise<PaymentVerificationResult> {
+    if (orderType === "PASS") {
+      const passPurchase = await prisma.passPurchase.findUnique({
+        where: { id: orderId },
+        include: { pass: true, payment: true, holders: true },
+      });
+
+      if (!passPurchase) {
+        return {
+          eligible: false,
+          decision: "UNVERIFIABLE",
+          message: "Pass purchase order not found.",
+          expectedAmount: 0,
+          attemptsChecked: [],
+        };
+      }
+
+      const expectedAmount =
+        passPurchase.payment?.amount ??
+        ((passPurchase.pass?.price ?? 0) * (passPurchase.quantity || 1));
+      const payment = passPurchase.payment;
+      const isAlreadyConfirmed = passPurchase.status === RegistrationStatus.CONFIRMED;
+
+      // Free pass
+      if (expectedAmount === 0) {
+        if (isAlreadyConfirmed) {
+          return {
+            eligible: false,
+            decision: "ALREADY_CONFIRMED",
+            message: "Order is already confirmed.",
+            expectedAmount: 0,
+            attemptsChecked: [],
+            isFree: true,
+          };
+        }
+        return {
+          eligible: true,
+          decision: "VERIFIED_SUCCESS",
+          message: "Free order verified without gateway transaction.",
+          expectedAmount: 0,
+          attemptsChecked: [],
+          isFree: true,
+        };
+      }
+
+      // Order already confirmed and payment already recorded as SUCCESS
+      if (isAlreadyConfirmed && payment?.status === PaymentStatus.SUCCESS) {
+        return {
+          eligible: false,
+          decision: "ALREADY_CONFIRMED",
+          message: "Order is already confirmed with verified successful payment.",
+          expectedAmount,
+          attemptsChecked: payment.transactionId ? [payment.transactionId] : [],
+          winningAttempt: {
+            transactionId: payment.transactionId || "",
+            easepayid: payment.gatewayReference,
+            amount: payment.amount,
+            status: "success",
+            verifiedAt: (payment.paidAt || payment.updatedAt).toISOString(),
+          },
+        };
+      }
+
+      return this.evaluatePaymentAttempts(
+        orderId,
+        "PASS",
+        expectedAmount,
+        payment,
+        providerVerificationFn
+      );
+    } else {
+      const registration = await prisma.registration.findUnique({
+        where: { id: orderId },
+        include: { event: true, selectedOptions: true, payment: true },
+      });
+
+      if (!registration) {
+        return {
+          eligible: false,
+          decision: "UNVERIFIABLE",
+          message: "Event registration order not found.",
+          expectedAmount: 0,
+          attemptsChecked: [],
+        };
+      }
+
+      const expectedAmount =
+        registration.payment?.amount ??
+        (registration.selectedOptions && registration.selectedOptions.length > 0
+          ? registration.selectedOptions.reduce((acc, opt) => acc + opt.price, 0)
+          : (registration.event?.fee ?? 0));
+      const payment = registration.payment;
+      const isAlreadyConfirmed = registration.status === RegistrationStatus.CONFIRMED;
+
+      // Free event
+      if (expectedAmount === 0) {
+        if (isAlreadyConfirmed) {
+          return {
+            eligible: false,
+            decision: "ALREADY_CONFIRMED",
+            message: "Order is already confirmed.",
+            expectedAmount: 0,
+            attemptsChecked: [],
+            isFree: true,
+          };
+        }
+        return {
+          eligible: true,
+          decision: "VERIFIED_SUCCESS",
+          message: "Free order verified without gateway transaction.",
+          expectedAmount: 0,
+          attemptsChecked: [],
+          isFree: true,
+        };
+      }
+
+      // Already confirmed and payment SUCCESS
+      if (isAlreadyConfirmed && payment?.status === PaymentStatus.SUCCESS) {
+        return {
+          eligible: false,
+          decision: "ALREADY_CONFIRMED",
+          message: "Order is already confirmed with verified successful payment.",
+          expectedAmount,
+          attemptsChecked: payment.transactionId ? [payment.transactionId] : [],
+          winningAttempt: {
+            transactionId: payment.transactionId || "",
+            easepayid: payment.gatewayReference,
+            amount: payment.amount,
+            status: "success",
+            verifiedAt: (payment.paidAt || payment.updatedAt).toISOString(),
+          },
+        };
+      }
+
+      return this.evaluatePaymentAttempts(
+        orderId,
+        "REGISTRATION",
+        expectedAmount,
+        payment,
+        providerVerificationFn
+      );
+    }
+  }
+
+  /**
+   * Helper evaluating candidate payment attempts for an order.
+   */
+  private static async evaluatePaymentAttempts(
+    orderId: string,
+    orderType: "PASS" | "REGISTRATION",
+    expectedAmount: number,
+    payment: any,
+    providerVerificationFn?: (txnid: string) => Promise<{
+      verified: boolean;
+      status: string;
+      amount: number;
+      easepayid: string | null;
+      rawResponse?: Record<string, any>;
+      errorMessage?: string;
+    }>
+  ): Promise<PaymentVerificationResult> {
+    if (!payment) {
+      return {
+        eligible: false,
+        decision: "UNVERIFIABLE",
+        message: "No payment record found for this order. Payment cannot be verified.",
+        expectedAmount,
+        attemptsChecked: [],
+      };
+    }
+
+    const candidateTxnIds: string[] = [];
+    if (payment.transactionId && payment.transactionId.trim()) {
+      candidateTxnIds.push(payment.transactionId.trim());
+    }
+
+    const gw = payment.gatewayResponse as any;
+    if (gw && typeof gw === "object") {
+      if (gw.currentAttempt?.txnid) candidateTxnIds.push(String(gw.currentAttempt.txnid).trim());
+      if (gw.currentAttempt?.transactionId) candidateTxnIds.push(String(gw.currentAttempt.transactionId).trim());
+      if (Array.isArray(gw.history)) {
+        for (const h of gw.history) {
+          if (h?.txnid) candidateTxnIds.push(String(h.txnid).trim());
+          if (h?.transactionId) candidateTxnIds.push(String(h.transactionId).trim());
+        }
+      }
+      if (gw.txnid) candidateTxnIds.push(String(gw.txnid).trim());
+    }
+
+    const uniqueTxnIds = Array.from(new Set(candidateTxnIds)).filter((id) => id.length > 0);
+
+    if (uniqueTxnIds.length === 0) {
+      return {
+        eligible: false,
+        decision: "UNVERIFIABLE",
+        message: "Missing transaction identifier: No gateway transaction IDs recorded for this order.",
+        expectedAmount,
+        attemptsChecked: [],
+      };
+    }
+
+    const checkFn =
+      providerVerificationFn || this.verifyTransactionServerSide.bind(this);
+    const verificationResults: Array<{
+      txnid: string;
+      verified: boolean;
+      status: string;
+      amount: number;
+      easepayid: string | null;
+      rawResponse?: Record<string, any>;
+      errorMessage?: string;
+    }> = [];
+
+    for (const txnid of uniqueTxnIds) {
+      try {
+        const res = await checkFn(txnid);
+        verificationResults.push({ txnid, ...res });
+      } catch (err: any) {
+        verificationResults.push({
+          txnid,
+          verified: false,
+          status: "NETWORK_ERROR",
+          amount: 0,
+          easepayid: null,
+          errorMessage: err?.message || "Failed to communicate with payment gateway",
+        });
+      }
+    }
+
+    // Check if ALL attempts failed due to provider unavailability
+    const isAllUnavailable = verificationResults.every(
+      (r) => r.status === "HTTP_ERROR" || r.status === "NETWORK_ERROR"
+    );
+    if (isAllUnavailable) {
+      return {
+        eligible: false,
+        decision: "PROVIDER_UNAVAILABLE",
+        message: "Payment gateway is currently unreachable. No order status changes were made. Please try again later.",
+        expectedAmount,
+        attemptsChecked: uniqueTxnIds,
+      };
+    }
+
+    const verifiedSuccesses: typeof verificationResults = [];
+    const amountMismatches: typeof verificationResults = [];
+    const associationMismatches: typeof verificationResults = [];
+    const pendingAttempts: typeof verificationResults = [];
+    const failedAttempts: typeof verificationResults = [];
+
+    for (const r of verificationResults) {
+      const s2sStatus = (r.status || "").toLowerCase().trim();
+      if (r.verified && (s2sStatus === "success" || s2sStatus === "successful")) {
+        // Validate amount tolerance (<= 0.01)
+        const amountMatches = Math.abs(r.amount - expectedAmount) <= 0.01;
+        if (!amountMatches) {
+          amountMismatches.push(r);
+          continue;
+        }
+
+        // Validate UDF association if present in rawResponse
+        const raw = r.rawResponse || {};
+        const udfOrderMatches = !raw.udf2 || raw.udf2.trim() === orderId.trim();
+        const udfTypeMatches = !raw.udf1 || raw.udf1.trim().toUpperCase() === orderType;
+        if (!udfOrderMatches || !udfTypeMatches) {
+          associationMismatches.push(r);
+          continue;
+        }
+
+        verifiedSuccesses.push(r);
+      } else if (s2sStatus === "pending" || s2sStatus === "initiated") {
+        pendingAttempts.push(r);
+      } else {
+        failedAttempts.push(r);
+      }
+    }
+
+    if (verifiedSuccesses.length > 0) {
+      // Pick current transactionId if verified, or the earliest/most relevant winning attempt
+      const winning =
+        verifiedSuccesses.find((s) => s.txnid === payment.transactionId) ||
+        verifiedSuccesses[0];
+
+      return {
+        eligible: true,
+        decision: "VERIFIED_SUCCESS",
+        message: `Payment of ₹${winning.amount} verified successfully with Easebuzz (Transaction ID: ${winning.txnid}, Reference: ${winning.easepayid || "N/A"}).`,
+        winningAttempt: {
+          transactionId: winning.txnid,
+          easepayid: winning.easepayid,
+          amount: winning.amount,
+          status: "success",
+          mode: winning.rawResponse?.mode,
+          bankRefNum: winning.rawResponse?.bank_ref_num || winning.rawResponse?.upi_va,
+          verifiedAt: winning.rawResponse?.addedon || new Date().toISOString(),
+        },
+        expectedAmount,
+        verifiedAmount: winning.amount,
+        attemptsChecked: uniqueTxnIds,
+      };
+    }
+
+    if (amountMismatches.length > 0) {
+      const mm = amountMismatches[0];
+      return {
+        eligible: false,
+        decision: "AMOUNT_MISMATCH",
+        message: `Payment amount mismatch: Gateway reports ₹${mm.amount}, but order total is ₹${expectedAmount}. Manual review required.`,
+        expectedAmount,
+        verifiedAmount: mm.amount,
+        attemptsChecked: uniqueTxnIds,
+      };
+    }
+
+    if (associationMismatches.length > 0) {
+      const am = associationMismatches[0];
+      return {
+        eligible: false,
+        decision: "ASSOCIATION_MISMATCH",
+        message: `Transaction ${am.txnid} is linked to a different order (${am.rawResponse?.udf2}). Confirmation blocked.`,
+        expectedAmount,
+        attemptsChecked: uniqueTxnIds,
+      };
+    }
+
+    if (pendingAttempts.length > 0) {
+      return {
+        eligible: false,
+        decision: "PENDING",
+        message: "Payment attempt is still Pending at the gateway. Confirmation blocked.",
+        expectedAmount,
+        attemptsChecked: uniqueTxnIds,
+      };
+    }
+
+    if (failedAttempts.length > 0) {
+      return {
+        eligible: false,
+        decision: "FAILED",
+        message: "Payment attempts were reported Failed/Cancelled by the payment gateway. Confirmation blocked.",
+        expectedAmount,
+        attemptsChecked: uniqueTxnIds,
+      };
+    }
+
+    return {
+      eligible: false,
+      decision: "UNVERIFIABLE",
+      message: "Unable to verify payment with the gateway. Confirmation blocked.",
+      expectedAmount,
+      attemptsChecked: uniqueTxnIds,
+    };
   }
 
   /**
@@ -734,7 +1136,7 @@ export class EasebuzzService {
     }
 
     // 2. Find Payment Record
-    const payment = await prisma.payment.findUnique({
+    let payment = await prisma.payment.findUnique({
       where: { transactionId: txnid },
       include: {
         registration: {
@@ -751,6 +1153,38 @@ export class EasebuzzService {
         },
       },
     });
+
+    // Fallback: If not found by primary transactionId, search by udf2 (order ID)
+    if (!payment && body.udf2) {
+      const fallbackTargetId = String(body.udf2).trim();
+      payment = await prisma.payment.findFirst({
+        where: {
+          OR: [
+            { passPurchaseId: fallbackTargetId },
+            { registrationId: fallbackTargetId },
+            { id: fallbackTargetId },
+          ],
+        },
+        include: {
+          registration: {
+            include: {
+              event: { include: { category: true } },
+              team: { include: { members: true } },
+            },
+          },
+          passPurchase: {
+            include: {
+              pass: true,
+              holders: { orderBy: { holderIndex: "asc" } },
+            },
+          },
+        },
+      });
+
+      if (payment) {
+        console.log(`[EasebuzzService] Recovered payment record via UDF2 target ID (${fallbackTargetId}) for txnid=${txnid}`);
+      }
+    }
 
     if (!payment) {
       console.error("[EasebuzzService] Payment record not found for txnid:", txnid);
@@ -1005,6 +1439,34 @@ export class EasebuzzService {
           body.error ||
           (isCancelled ? "User cancelled transaction" : "Transaction failed"),
       };
+
+      // Safeguard: Do not downgrade an already CONFIRMED order due to a later failed retry callback!
+      const isOrderAlreadyConfirmed =
+        payment.passPurchase?.status === RegistrationStatus.CONFIRMED ||
+        payment.registration?.status === RegistrationStatus.CONFIRMED;
+
+      if (isOrderAlreadyConfirmed) {
+        await prisma.payment.update({
+          where: { id: payment.id },
+          data: {
+            gatewayResponse: {
+              ...(typeof payment.gatewayResponse === "object" ? payment.gatewayResponse : {}),
+              history: [...priorHistory, currentAttemptData],
+            },
+          },
+        });
+        console.log(
+          `[EasebuzzService] Preserved CONFIRMED/SUCCESS status for order with txnid=${txnid}. Appended failed retry attempt #${currentAttemptData.attemptNumber} to history.`
+        );
+        const resultStatus = isCancelled ? "cancelled" : "failed";
+        return {
+          status: resultStatus,
+          txnid,
+          targetType,
+          targetId,
+          redirectUrl: `${frontendBaseUrl}/payment/result?status=${resultStatus}&txnid=${txnid}&type=${targetType}&id=${targetId}`,
+        };
+      }
 
       await prisma.payment.update({
         where: { id: payment.id },
