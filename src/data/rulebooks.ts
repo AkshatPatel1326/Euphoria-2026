@@ -49,8 +49,10 @@ export const EVENT_RULEBOOK_URLS = {
     "https://docs.google.com/document/d/1I636r6g9ae9d5l8PE6eDqdzH8-G-yJw0A49KZhOpyX8/edit?tab=t.0",
   aiPromptChallenge:
     "https://docs.google.com/document/d/1bGNn4_oewZv0_ZqecXev3Xnr0rBpfsNwBrqvipRWRv4/edit?tab=t.0",
+  bgmi:
+    "https://docs.google.com/document/d/1bJ4JNr50SF9veg3FbHGrTailSyEwV3zT/edit",
   lanGaming:
-    "https://docs.google.com/document/d/1rGH2cQLyzNH7DTLrJh-AXZrgu8s9jfHojLNzW8Oq1QI/edit?tab=t.0",
+    "https://docs.google.com/document/d/1bJ4JNr50SF9veg3FbHGrTailSyEwV3zT/edit",
   roboRace:
     "https://docs.google.com/document/d/18BJBFacChF8lTiFeKJuxTCYorzabq4C3eFYhVeby7kA/edit?tab=t.0",
   codingMania:
@@ -129,7 +131,7 @@ export const EVENT_ID_RULEBOOK_MAP: Record<string, string> = {
   "sci-3": EVENT_RULEBOOK_URLS.sciPhaAgroModel,
   "sci-4": EVENT_RULEBOOK_URLS.sciPhaAgroPoster,
   "sci-5": EVENT_RULEBOOK_URLS.aiPromptChallenge,
-  "sci-6": EVENT_RULEBOOK_URLS.lanGaming,
+  "sci-6": EVENT_RULEBOOK_URLS.bgmi,
   "sci-7": EVENT_RULEBOOK_URLS.roboRace,
   "sci-8": EVENT_RULEBOOK_URLS.codingMania,
   "sci-9": EVENT_RULEBOOK_URLS.decoderSpyder,
@@ -264,8 +266,8 @@ export function getRulebookUrl(event?: EventLike | null): string | null {
   if (name.includes("ai") && (name.includes("prompt") || name.includes("challenge"))) {
     return EVENT_RULEBOOK_URLS.aiPromptChallenge;
   }
-  if (name.includes("lan") || name.includes("gamming") || name.includes("gaming")) {
-    return EVENT_RULEBOOK_URLS.lanGaming;
+  if (name.includes("bgmi") || name.includes("lan") || name.includes("gamming") || name.includes("gaming")) {
+    return EVENT_RULEBOOK_URLS.bgmi;
   }
   if (name.includes("robo race")) {
     return EVENT_RULEBOOK_URLS.roboRace;
