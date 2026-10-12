@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
-import { apiGet, apiPatch, apiDelete } from "@/lib/api";
+import { apiGet, apiPatch, apiPost, apiDelete } from "@/lib/api";
 import type {
   AdminRegistration,
   PaginationMeta,
@@ -64,6 +64,7 @@ import {
   Calendar,
   Building2,
   X,
+  Mail,
 } from "lucide-react";
 
 interface AdminRegistrationsTabProps {
@@ -216,6 +217,39 @@ export function AdminRegistrationsTab({
       }
     } catch (err: any) {
       toast.error(err.message || "Failed to update registration status");
+    }
+  };
+
+  // State and handler for resending confirmation email
+  const [isResendingEmail, setIsResendingEmail] = useState<string | null>(null);
+
+  const handleResendConfirmationEmail = async (registrationId: string) => {
+    setIsResendingEmail(registrationId);
+    try {
+      const res = await apiPost<{
+        status: string;
+        message: string;
+        data?: any;
+      }>(`/registrations/${registrationId}/resend-confirmation`, {});
+      toast.success(res?.message || "Confirmation email sent successfully");
+      fetchRegistrations();
+      onDataChanged?.();
+
+      if (activeReg?.id === registrationId) {
+        setActiveReg((prev) =>
+          prev
+            ? {
+                ...prev,
+                confirmationEmailSent: true,
+                confirmationEmailSentAt: new Date().toISOString(),
+              }
+            : null
+        );
+      }
+    } catch (err: any) {
+      toast.error(err.message || "Failed to resend confirmation email");
+    } finally {
+      setIsResendingEmail(null);
     }
   };
 
@@ -930,12 +964,21 @@ export function AdminRegistrationsTab({
                             <Eye className="size-3.5 mr-2" /> View Details
                           </DropdownMenuItem>
                           <DropdownMenuSeparator className="bg-white/[0.08]" />
-                          {reg.status !== "CONFIRMED" && (
+                          {reg.status !== "CONFIRMED" ? (
                             <DropdownMenuItem
                               onClick={() => handleUpdateStatus(reg.id, "CONFIRMED")}
                               className="text-emerald-400 focus:text-emerald-300 focus:bg-emerald-950/40"
                             >
                               <CheckCircle className="size-3.5 mr-2" /> Mark Confirmed
+                            </DropdownMenuItem>
+                          ) : (
+                            <DropdownMenuItem
+                              onClick={() => handleResendConfirmationEmail(reg.id)}
+                              className="text-cyan-400 focus:text-cyan-300 focus:bg-cyan-950/40"
+                              disabled={isResendingEmail === reg.id}
+                            >
+                              <Mail className="size-3.5 mr-2" />
+                              {isResendingEmail === reg.id ? "Resending..." : "Resend Email"}
                             </DropdownMenuItem>
                           )}
                           {reg.status !== "CANCELLED" && (
@@ -1156,12 +1199,21 @@ export function AdminRegistrationsTab({
                                 <Eye className="size-3.5 mr-2" /> View Details
                               </DropdownMenuItem>
                               <DropdownMenuSeparator className="bg-white/[0.08]" />
-                              {reg.status !== "CONFIRMED" && (
+                              {reg.status !== "CONFIRMED" ? (
                                 <DropdownMenuItem
                                   onClick={() => handleUpdateStatus(reg.id, "CONFIRMED")}
                                   className="text-emerald-400 focus:text-emerald-300 focus:bg-emerald-950/40"
                                 >
                                   <CheckCircle className="size-3.5 mr-2" /> Mark Confirmed
+                                </DropdownMenuItem>
+                              ) : (
+                                <DropdownMenuItem
+                                  onClick={() => handleResendConfirmationEmail(reg.id)}
+                                  className="text-cyan-400 focus:text-cyan-300 focus:bg-cyan-950/40"
+                                  disabled={isResendingEmail === reg.id}
+                                >
+                                  <Mail className="size-3.5 mr-2" />
+                                  {isResendingEmail === reg.id ? "Resending..." : "Resend Email"}
                                 </DropdownMenuItem>
                               )}
                               {reg.status !== "CANCELLED" && (
@@ -1256,6 +1308,8 @@ export function AdminRegistrationsTab({
         isAdmin={isAdmin}
         onUpdateStatus={handleUpdateStatus}
         onDelete={handleDeleteRegistration}
+        onResendEmail={handleResendConfirmationEmail}
+        isResendingEmail={isResendingEmail !== null}
       />
 
       {/* Confirmation Dialog */}

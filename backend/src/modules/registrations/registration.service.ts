@@ -823,7 +823,15 @@ export class RegistrationService {
   public static async updateRegistrationStatus(
     registrationId: string,
     newStatus: RegistrationStatus,
-    currentUser: JwtUserPayload
+    currentUser: JwtUserPayload,
+    providerVerificationFn?: (txnid: string) => Promise<{
+      verified: boolean;
+      status: string;
+      amount: number;
+      easepayid: string | null;
+      rawResponse?: Record<string, any>;
+      errorMessage?: string;
+    }>
   ): Promise<RegistrationDetail> {
     const registration = await prisma.registration.findUnique({
       where: { id: registrationId },
@@ -863,7 +871,8 @@ export class RegistrationService {
       // 2. Perform authoritative multi-attempt verification
       const verification = await EasebuzzService.verifyOrderPayment(
         registrationId,
-        "REGISTRATION"
+        "REGISTRATION",
+        providerVerificationFn
       );
 
       if (verification.decision === "ALREADY_CONFIRMED") {
@@ -934,12 +943,283 @@ export class RegistrationService {
       return updated as unknown as RegistrationDetail;
     });
 
-    if (newStatus === RegistrationStatus.CONFIRMED && isEventQrSupported(result.eventId)) {
-      if (!registration.qrEmailSent) {
-        await EventQrEmailService.automaticDeliveryHook(registrationId);
+    if (newStatus === RegistrationStatus.CONFIRMED) {
+      // 1. Dispatch Euphoria Event Registration Confirmed email template
+      // Only send if confirmation email has not yet been sent (prevent duplicate emails)
+      if (!registration.confirmationEmailSent) {
+        try {
+          const emailPaymentData = winningAttempt
+            ? {
+                amount: winningAttempt.amount ?? registration.payment?.amount ?? result.event.fee ?? 0,
+                status: "SUCCESS",
+                transactionId: winningAttempt.transactionId,
+                gatewayReference: winningAttempt.easepayid || null,
+                method: winningAttempt.mode || registration.payment?.method || null,
+                paidAt: winningAttempt.verifiedAt ? new Date(winningAttempt.verifiedAt) : new Date(),
+              }
+            : result.payment
+            ? {
+                amount: result.payment.amount,
+                status: result.payment.status,
+                transactionId: result.payment.transactionId,
+                gatewayReference: result.payment.gatewayReference,
+                method: result.payment.method,
+                paidAt: result.payment.paidAt,
+              }
+            : null;
+
+          await emailService.sendRegistrationConfirmation(result.email, {
+            ...result,
+            payment: emailPaymentData,
+          });
+
+          await prisma.registration.update({
+            where: { id: registrationId },
+            data: {
+              confirmationEmailSent: true,
+              confirmationEmailSentAt: new Date(),
+            },
+          });
+
+          if (registration.payment) {
+            const gw = (registration.payment.gatewayResponse as any) || {};
+            const existingLogs = Array.isArray(gw.confirmationEmailLogs)
+              ? gw.confirmationEmailLogs
+              : [];
+            await prisma.payment.update({
+              where: { id: registration.payment.id },
+              data: {
+                gatewayResponse: {
+                  ...gw,
+                  confirmationEmailLogs: [
+                    ...existingLogs,
+                    {
+                      timestamp: new Date().toISOString(),
+                      method: "ADMIN_CONFIRMATION",
+                      adminId: currentUser.id,
+                      adminEmail: currentUser.email,
+                      recipient: result.email,
+                      status: "SENT",
+                    },
+                  ],
+                },
+              },
+            }).catch(() => {});
+          }
+        } catch (err: any) {
+          // Non-fatal for payment/status: log error, leave confirmationEmailSent false so it remains retryable
+          console.error(
+            `[RegistrationService] Non-fatal: Registration confirmation email dispatch failed for registration ${registrationId}:`,
+            err?.message
+          );
+
+          if (registration.payment) {
+            const gw = (registration.payment.gatewayResponse as any) || {};
+            const existingLogs = Array.isArray(gw.confirmationEmailLogs)
+              ? gw.confirmationEmailLogs
+              : [];
+            await prisma.payment.update({
+              where: { id: registration.payment.id },
+              data: {
+                gatewayResponse: {
+                  ...gw,
+                  confirmationEmailLogs: [
+                    ...existingLogs,
+                    {
+                      timestamp: new Date().toISOString(),
+                      method: "ADMIN_CONFIRMATION",
+                      adminId: currentUser.id,
+                      adminEmail: currentUser.email,
+                      recipient: result.email,
+                      status: "FAILED",
+                      error: err?.message || "Email dispatch failed",
+                    },
+                  ],
+                },
+              },
+            }).catch(() => {});
+          }
+        }
+      }
+
+      // 2. Only for supported single-admission events (Standup Comedy & Magic Show), trigger QR delivery hook
+      if (isEventQrSupported(result.eventId)) {
+        if (!registration.qrEmailSent) {
+          await EventQrEmailService.automaticDeliveryHook(registrationId);
+        }
       }
     }
 
     return result;
+  }
+
+  /**
+   * Explicitly resend the Event Registration Confirmed email (Admin / assigned Organizer only).
+   * Safe retry mechanism:
+   * - Validates registration exists and is CONFIRMED
+   * - Does NOT re-run payment confirmation or mutate payment records
+   * - Preserves auditable record of resend in payment.gatewayResponse.confirmationEmailLogs
+   * - Updates confirmationEmailSent: true and confirmationEmailSentAt
+   */
+  public static async resendConfirmationEmail(
+    registrationId: string,
+    currentUser: JwtUserPayload,
+    options?: {
+      customRecipientEmail?: string;
+    }
+  ): Promise<{
+    success: boolean;
+    status: string;
+    message: string;
+    recipient: string;
+    isCustomRecipient: boolean;
+    registrationId: string;
+    registrationNumber: string;
+    confirmationEmailSentAt: Date;
+  }> {
+    const registration = await prisma.registration.findUnique({
+      where: { id: registrationId },
+      include: {
+        event: { include: { category: true } },
+        team: { include: { members: true } },
+        payment: true,
+        selectedOptions: true,
+      },
+    });
+
+    if (!registration) {
+      throw new HttpError("Registration not found", 404);
+    }
+
+    const isAdmin = currentUser.role === Role.ADMIN;
+    const isAssignedOrganizer =
+      currentUser.role === Role.ORGANIZER &&
+      registration.event.organizerId === currentUser.id;
+
+    if (!isAdmin && !isAssignedOrganizer) {
+      throw new HttpError(
+        "Access denied. Only Admins or assigned Organizers can resend registration confirmation emails.",
+        403
+      );
+    }
+
+    if (registration.status !== RegistrationStatus.CONFIRMED) {
+      throw new HttpError(
+        `Cannot resend confirmation email: Registration is not confirmed (Status: ${registration.status}). Payment verification is required first.`,
+        400
+      );
+    }
+
+    const targetEmail = (options?.customRecipientEmail || registration.email || "").trim();
+    const isCustomRecipient = Boolean(
+      options?.customRecipientEmail &&
+      options.customRecipientEmail.trim().toLowerCase() !== (registration.email || "").trim().toLowerCase()
+    );
+
+    const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!targetEmail || !EMAIL_REGEX.test(targetEmail)) {
+      throw new HttpError(`Invalid recipient email address: "${targetEmail}"`, 400);
+    }
+
+    const now = new Date();
+
+    const emailPaymentData = registration.payment
+      ? {
+          amount: registration.payment.amount,
+          status: registration.payment.status,
+          transactionId: registration.payment.transactionId,
+          gatewayReference: registration.payment.gatewayReference,
+          method: registration.payment.method,
+          paidAt: registration.payment.paidAt,
+        }
+      : null;
+
+    try {
+      await emailService.sendRegistrationConfirmation(targetEmail, {
+        ...registration,
+        payment: emailPaymentData,
+      });
+
+      await prisma.registration.update({
+        where: { id: registration.id },
+        data: {
+          confirmationEmailSent: true,
+          confirmationEmailSentAt: now,
+        },
+      });
+
+      if (registration.payment) {
+        const gw = (registration.payment.gatewayResponse as any) || {};
+        const existingLogs = Array.isArray(gw.confirmationEmailLogs)
+          ? gw.confirmationEmailLogs
+          : [];
+
+        const newLogEntry = {
+          timestamp: now.toISOString(),
+          adminId: currentUser.id,
+          adminEmail: currentUser.email,
+          recipient: targetEmail,
+          isCustomRecipient,
+          isResend: true,
+          status: "SENT",
+        };
+
+        await prisma.payment.update({
+          where: { id: registration.payment.id },
+          data: {
+            gatewayResponse: {
+              ...gw,
+              confirmationEmailLogs: [...existingLogs, newLogEntry],
+            },
+          },
+        });
+      }
+
+      return {
+        success: true,
+        status: "SENT",
+        message: `Registration confirmation email sent successfully to ${targetEmail}.`,
+        recipient: targetEmail,
+        isCustomRecipient,
+        registrationId: registration.id,
+        registrationNumber: registration.registrationNumber,
+        confirmationEmailSentAt: now,
+      };
+    } catch (err: any) {
+      console.error(
+        `[RegistrationService] Resend confirmation email failed for ${registration.id}:`,
+        err?.message
+      );
+
+      if (registration.payment) {
+        const gw = (registration.payment.gatewayResponse as any) || {};
+        const existingLogs = Array.isArray(gw.confirmationEmailLogs)
+          ? gw.confirmationEmailLogs
+          : [];
+
+        const failedLogEntry = {
+          timestamp: now.toISOString(),
+          adminId: currentUser.id,
+          adminEmail: currentUser.email,
+          recipient: targetEmail,
+          isCustomRecipient,
+          isResend: true,
+          status: "FAILED",
+          error: err?.message || "Delivery error",
+        };
+
+        await prisma.payment.update({
+          where: { id: registration.payment.id },
+          data: {
+            gatewayResponse: {
+              ...gw,
+              confirmationEmailLogs: [...existingLogs, failedLogEntry],
+            },
+          },
+        }).catch(() => {});
+      }
+
+      throw new HttpError(`Failed to send confirmation email: ${err?.message || "Delivery error"}`, 500);
+    }
   }
 }

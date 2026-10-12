@@ -55,6 +55,7 @@ import {
   toggleSponsorActiveAdminHandler,
   deleteSponsorAdminHandler,
 } from "../catalog/sponsor.controller";
+import { resendRegistrationConfirmationHandler } from "../registrations/registration.controller";
 import { requireAuth, requireRole } from "../../middleware/authMiddleware";
 import { Role } from "../../../generated/prisma/client";
 
@@ -105,6 +106,17 @@ router.delete(
   "/registrations/:id",
   requireRole(Role.ADMIN),
   deleteRegistrationHandler
+);
+
+/**
+ * @route   POST /api/admin/registrations/:id/resend-confirmation
+ * @desc    Resend event registration confirmation email
+ * @access  Admin or assigned Organizer
+ */
+router.post(
+  "/registrations/:id/resend-confirmation",
+  requireRole(Role.ADMIN, Role.ORGANIZER),
+  resendRegistrationConfirmationHandler
 );
 
 /**

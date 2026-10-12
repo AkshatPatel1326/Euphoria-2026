@@ -5,6 +5,7 @@ import {
   getRegistrationByIdHandler,
   guestLookupHandler,
   updateRegistrationStatusHandler,
+  resendRegistrationConfirmationHandler,
 } from "./registration.controller";
 import { simulatePaymentHandler } from "../payments/payment-simulation.controller";
 import { requireAuth, requireRole, optionalAuth } from "../../middleware/authMiddleware";
@@ -57,6 +58,18 @@ router.patch(
   requireAuth,
   requireRole(Role.ADMIN, Role.ORGANIZER),
   updateRegistrationStatusHandler
+);
+
+/**
+ * @route   POST /api/registrations/:id/resend-confirmation
+ * @desc    Resend registration confirmation email
+ * @access  Admin or assigned Organizer
+ */
+router.post(
+  "/:id/resend-confirmation",
+  requireAuth,
+  requireRole(Role.ADMIN, Role.ORGANIZER),
+  resendRegistrationConfirmationHandler
 );
 
 export default router;

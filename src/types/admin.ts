@@ -138,6 +138,8 @@ export interface AdminRegistration {
   city?: string | null;
   isEmailVerified: boolean;
   emailVerifiedAt?: string | null;
+  confirmationEmailSent?: boolean;
+  confirmationEmailSentAt?: string | null;
   payment?: AdminPayment | null;
   selectedOptions?: RegistrationOption[];
   createdAt: string;

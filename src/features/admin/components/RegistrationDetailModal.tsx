@@ -36,6 +36,8 @@ interface RegistrationDetailModalProps {
   isAdmin: boolean;
   onUpdateStatus?: (id: string, status: RegistrationStatus) => void;
   onDelete?: (registration: AdminRegistration) => void;
+  onResendEmail?: (registrationId: string) => void;
+  isResendingEmail?: boolean;
 }
 
 export function RegistrationDetailModal({
@@ -45,6 +47,8 @@ export function RegistrationDetailModal({
   isAdmin,
   onUpdateStatus,
   onDelete,
+  onResendEmail,
+  isResendingEmail,
 }: RegistrationDetailModalProps) {
   if (!registration) return null;
 
@@ -141,7 +145,7 @@ export function RegistrationDetailModal({
             <h4 className="text-xs font-semibold uppercase tracking-wider text-white/50 flex items-center gap-1.5 mb-2.5">
               <Calendar className="size-3.5 text-euphoria-aqua" /> Registration
             </h4>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-sm bg-white/[0.03] p-3.5 rounded-xl border border-white/[0.06]">
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-sm bg-white/[0.03] p-3.5 rounded-xl border border-white/[0.06]">
               <div>
                 <span className="text-xs text-white/50 block">Registration ID</span>
                 <span className="font-mono text-xs font-semibold text-white bg-white/[0.06] px-1.5 py-0.5 rounded border border-white/[0.08] inline-block mt-0.5">
@@ -151,6 +155,30 @@ export function RegistrationDetailModal({
               <div>
                 <span className="text-xs text-white/50 block">Current Status</span>
                 <div className="mt-0.5">{getStatusBadge(registration.status)}</div>
+              </div>
+              <div>
+                <span className="text-xs text-white/50 block">Confirmation Email</span>
+                <div className="mt-0.5 flex items-center gap-1.5 flex-wrap">
+                  {registration.confirmationEmailSent ? (
+                    <Badge className="bg-emerald-500/15 text-emerald-300 border-emerald-500/30 gap-1 text-[11px] font-semibold">
+                      <Mail className="size-3" /> Dispatched
+                    </Badge>
+                  ) : (
+                    <Badge className="bg-amber-500/15 text-amber-300 border-amber-500/30 gap-1 text-[11px] font-semibold">
+                      <Mail className="size-3" /> Not Sent
+                    </Badge>
+                  )}
+                  {registration.confirmationEmailSentAt && (
+                    <span className="text-[10px] text-white/50 block">
+                      {new Date(registration.confirmationEmailSentAt).toLocaleDateString("en-IN", {
+                        day: "numeric",
+                        month: "short",
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
+                  )}
+                </div>
               </div>
               <div>
                 <span className="text-xs text-white/50 block">Registration Date</span>
@@ -520,6 +548,19 @@ export function RegistrationDetailModal({
                     onClick={() => onUpdateStatus(registration.id, "REJECTED")}
                   >
                     <Ban className="size-3.5 mr-1" /> Mark Rejected
+                  </Button>
+                )}
+
+                {registration.status === "CONFIRMED" && onResendEmail && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="text-cyan-300 hover:text-cyan-200 hover:bg-cyan-500/10 border-cyan-500/30 text-xs h-8 gap-1.5"
+                    onClick={() => onResendEmail(registration.id)}
+                    disabled={isResendingEmail}
+                  >
+                    <Mail className="size-3.5" />
+                    {isResendingEmail ? "Sending..." : "Resend Email"}
                   </Button>
                 )}
               </div>

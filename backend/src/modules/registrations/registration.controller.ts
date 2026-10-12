@@ -210,3 +210,39 @@ export const updateRegistrationStatusHandler = async (
     next(error);
   }
 };
+
+/**
+ * Controller to explicitly resend registration confirmation email (Admin/Organizer)
+ * POST /api/registrations/:id/resend-confirmation
+ */
+export const resendRegistrationConfirmationHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      throw new HttpError("Authentication required.", 401);
+    }
+
+    const registrationId = req.params.id as string;
+    const { customRecipientEmail } = req.body || {};
+
+    const result = await RegistrationService.resendConfirmationEmail(
+      registrationId,
+      req.user,
+      {
+        customRecipientEmail:
+          typeof customRecipientEmail === "string" ? customRecipientEmail.trim() : undefined,
+      }
+    );
+
+    res.status(200).json({
+      status: "success",
+      message: result.message,
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
