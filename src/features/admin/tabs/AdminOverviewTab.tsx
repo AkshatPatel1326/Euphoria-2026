@@ -3,6 +3,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import type { AdminOverviewStats, AdminRegistration, AdminPassPurchase } from "@/types/admin";
 import { AdminStatusBadge } from "@/lib/admin-status";
+import { resolvePassOrderFinance } from "@/lib/pass-csv-export";
 import { PieChart, Pie, Cell, Tooltip } from "recharts";
 import {
   Users,
@@ -437,6 +438,13 @@ export function AdminOverviewTab({
                         </div>
                         <p className="text-[11px] text-white/70 truncate">
                           {purchase.pass?.name} • Qty: {purchase.quantity}
+                          {(() => {
+                            const finance = resolvePassOrderFinance(purchase);
+                            if (finance.isComplimentary) return " • ₹0 (Free)";
+                            if (finance.requiresReview) return " • Requires Review";
+                            const num = typeof finance.amount === "number" ? finance.amount : Number(finance.amount);
+                            return ` • ₹${!isNaN(num) ? num.toLocaleString("en-IN") : finance.amount}`;
+                          })()}
                         </p>
                       </div>
                       <div className="flex items-center gap-2 shrink-0">

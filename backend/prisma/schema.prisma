@@ -481,12 +481,34 @@ model Pass {
   audiences String[] // Target audiences
 
   purchases PassPurchase[]
+  pricingPhases PassPricingPhase[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([slug])
   @@index([status])
+}
+
+model PassPricingPhase {
+  id          String    @id @default(cuid())
+  passId      String
+  pass        Pass      @relation(fields: [passId], references: [id], onDelete: Cascade)
+
+  phaseName   String    // e.g. "Phase 1 - Early Bird", "Phase 2 - Regular"
+  price       Decimal   @db.Decimal(10, 2) // Exact monetary price in INR
+  isActive    Boolean   @default(false)
+
+  startDate   DateTime?
+  endDate     DateTime?
+
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  purchases   PassPurchase[]
+
+  @@index([passId, isActive])
+  @@index([isActive])
 }
 
 model PassPurchase {
@@ -512,6 +534,18 @@ model PassPurchase {
   referenceType       String?
   referenceName       String?
   quantity            Int                 @default(1)
+
+  // Immutable Order Financial Snapshot (Exact Monetary Representation)
+  unitPrice           Decimal?            @db.Decimal(10, 2) // Agreed unit price at purchase time
+  subtotal            Decimal?            @db.Decimal(10, 2) // unitPrice * quantity
+  discountAmount      Decimal?            @default(0) @db.Decimal(10, 2) // Promotional deduction
+  discountType        String?             // Reserved for future discount engine
+  discountCode        String?             // Reserved for future discount engine
+  finalAmount         Decimal?            @db.Decimal(10, 2) // Authoritative net payable
+  currency            String              @default("INR")
+  pricingPhaseId      String?
+  pricingPhase        PassPricingPhase?   @relation(fields: [pricingPhaseId], references: [id], onDelete: SetNull)
+  pricingPhaseName    String?             // Immutable text snapshot of phase name
 
   holders             PassHolder[]
 
@@ -539,6 +573,7 @@ model PassPurchase {
   @@index([status])
   @@index([orderSource])
   @@index([email])
+  @@index([pricingPhaseId])
 }
 
 model PassHolder {

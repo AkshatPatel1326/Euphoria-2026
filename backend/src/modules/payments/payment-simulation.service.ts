@@ -533,7 +533,16 @@ export class PaymentSimulationService {
     const passId = purchase.id;
     const passEmail = purchase.email;
     const wasPassEmailSent = purchase.confirmationEmailSent;
-    const passTotalAmount = (purchase.pass.price || 0) * purchase.quantity;
+    let passTotalAmount: number;
+    if (purchase.orderSource === "SPONSORED_BARTER" || purchase.orderSource === "MANUAL") {
+      passTotalAmount = 0;
+    } else if (purchase.finalAmount !== null && purchase.finalAmount !== undefined) {
+      passTotalAmount = Number(purchase.finalAmount);
+    } else if (purchase.payment?.amount !== null && purchase.payment?.amount !== undefined) {
+      passTotalAmount = purchase.payment.amount;
+    } else {
+      throw new HttpError("Pass purchase lacks an agreed amount snapshot. Manual review required.", 422);
+    }
 
     const result = await prisma.$transaction(async (tx) => {
       let paymentRecord = purchase.payment;
@@ -603,7 +612,7 @@ export class PaymentSimulationService {
           paymentRecord = await tx.payment.create({
             data: {
               passPurchaseId: purchase.id,
-              amount: (purchase.pass.price || 0) * purchase.quantity,
+              amount: passTotalAmount,
               currency: "INR",
               status: PaymentStatus.SUCCESS,
               method: paymentMethod,
@@ -617,7 +626,7 @@ export class PaymentSimulationService {
                   initiatedAt: new Date().toISOString(),
                   completedAt: new Date().toISOString(),
                   txnid: simTxnId,
-                  amount: (purchase.pass.price || 0) * purchase.quantity,
+                  amount: passTotalAmount,
                   status: PaymentStatus.SUCCESS,
                 },
                 history: [],

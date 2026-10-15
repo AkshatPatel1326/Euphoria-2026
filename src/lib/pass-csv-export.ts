@@ -21,6 +21,7 @@ export const PASS_CSV_HEADERS = [
   "Reference Type",
   "Reference Name",
   "Pass Name",
+  "Pricing Phase",
   "Quantity",
   "Admin Status",
   "Order Status",
@@ -51,6 +52,7 @@ export interface PassCsvRow {
   referenceType: string;
   referenceName: string;
   passName: string;
+  pricingPhase: string;
   quantity: number;
   adminStatus: string;
   orderStatus: string;
@@ -59,6 +61,88 @@ export interface PassCsvRow {
   transactionId: string;
   gatewayReference: string;
   purchasedAt: string;
+}
+
+export interface ResolvedOrderFinance {
+  amount: number | string;
+  unitPrice: number | string;
+  pricingPhaseName: string;
+  isComplimentary: boolean;
+  requiresReview: boolean;
+}
+
+/**
+ * Resolves authoritative financial values for a pass purchase:
+ * 1. Complimentary/Barter orders: strictly 0 (never catalog price).
+ * 2. Immutable saved snapshot (`finalAmount` / `unitPrice`): strictly uses saved agreed amount.
+ * 3. Payment record amount: uses verified payment amount.
+ * 4. Missing/ambiguous historical data: flags "Requires Review" (never invents catalog price).
+ */
+export function resolvePassOrderFinance(purchase: AdminPassPurchase): ResolvedOrderFinance {
+  const isComplimentary =
+    purchase.orderSource === "SPONSORED_BARTER" ||
+    purchase.orderSource === "MANUAL";
+
+  if (isComplimentary) {
+    return {
+      amount: 0,
+      unitPrice: 0,
+      pricingPhaseName:
+        purchase.pricingPhaseName ||
+        (purchase.orderSource === "SPONSORED_BARTER"
+          ? "Sponsored Barter"
+          : "Complimentary VIP"),
+      isComplimentary: true,
+      requiresReview: false,
+    };
+  }
+
+  // 1. Authoritative saved snapshot on PassPurchase
+  if (
+    purchase.finalAmount !== null &&
+    purchase.finalAmount !== undefined &&
+    purchase.finalAmount !== ""
+  ) {
+    const finalVal = Number(purchase.finalAmount);
+    const unitVal =
+      purchase.unitPrice !== null &&
+      purchase.unitPrice !== undefined &&
+      purchase.unitPrice !== ""
+        ? Number(purchase.unitPrice)
+        : "";
+    return {
+      amount: !isNaN(finalVal) ? finalVal : purchase.finalAmount,
+      unitPrice: !isNaN(Number(unitVal)) ? Number(unitVal) : unitVal,
+      pricingPhaseName: purchase.pricingPhaseName || "",
+      isComplimentary: false,
+      requiresReview: false,
+    };
+  }
+
+  // 2. Authoritative payment amount if present from payment record
+  if (
+    purchase.payment?.amount !== null &&
+    purchase.payment?.amount !== undefined
+  ) {
+    const payAmount = Number(purchase.payment.amount);
+    const qty = Math.max(1, Number(purchase.quantity) || 1);
+    return {
+      amount: payAmount,
+      unitPrice: Math.round((payAmount / qty) * 100) / 100,
+      pricingPhaseName: purchase.pricingPhaseName || "",
+      isComplimentary: false,
+      requiresReview: false,
+    };
+  }
+
+  // 3. Ambiguous / missing historical financial values: MUST NOT invent catalog price!
+  return {
+    amount: "Requires Review",
+    unitPrice: "Requires Review",
+    pricingPhaseName: purchase.pricingPhaseName || "",
+    isComplimentary: false,
+    requiresReview: true,
+  };
 }
 
 export function escapeCsvValue(val: unknown): string {
@@ -82,10 +166,7 @@ export function expandPassPurchaseToRows(purchase: AdminPassPurchase): PassCsvRo
   rawHolders.sort((a, b) => (a.holderIndex || 0) - (b.holderIndex || 0));
 
   const rows: PassCsvRow[] = [];
-
-  const orderAmount =
-    purchase.payment?.amount ??
-    (purchase.pass?.price || 0) * purchase.quantity;
+  const finance = resolvePassOrderFinance(purchase);
 
   const purchasedAtStr = purchase.createdAt
     ? new Date(purchase.createdAt).toISOString()
@@ -145,6 +226,7 @@ export function expandPassPurchaseToRows(purchase: AdminPassPurchase): PassCsvRo
       referenceType: purchase.referenceType || "",
       referenceName: purchase.referenceName || "",
       passName: purchase.pass?.name || "",
+      pricingPhase: finance.pricingPhaseName || (finance.isComplimentary ? "Complimentary" : "Standard"),
       quantity: purchase.quantity,
       adminStatus:
         getAdminUnifiedStatus(purchase) === "FAILED_CANCELLED"
@@ -152,7 +234,7 @@ export function expandPassPurchaseToRows(purchase: AdminPassPurchase): PassCsvRo
           : getAdminUnifiedStatus(purchase),
       orderStatus: purchase.status || "",
       paymentStatus: purchase.payment?.status || "UNPAID",
-      amount: orderAmount,
+      amount: finance.amount,
       transactionId: purchase.payment?.transactionId || "",
       gatewayReference: purchase.payment?.gatewayReference || "",
       purchasedAt: purchasedAtStr,
@@ -198,6 +280,7 @@ export function generatePassPurchasesCsv(purchases: AdminPassPurchase[]): {
       escapeCsvValue(row.referenceType),
       escapeCsvValue(row.referenceName),
       escapeCsvValue(row.passName),
+      escapeCsvValue(row.pricingPhase),
       escapeCsvValue(row.quantity),
       escapeCsvValue(row.adminStatus),
       escapeCsvValue(row.orderStatus),

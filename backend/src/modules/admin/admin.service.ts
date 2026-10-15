@@ -14,6 +14,7 @@ import { EventQrService, isEventQrSupported, EVENT_QR_SUPPORTED_IDS } from "../e
 import { EventQrEmailService } from "../events/event-qr-email.service";
 import { EventEntryService } from "../events/event-entry.service";
 import { isQrEmailDeliveryEnabled } from "../../config/qrEmailConfig";
+import { emailService } from "../verification/email.service";
 import {
   buildUnifiedRegistrationStatusFilter,
   buildUnifiedPassStatusFilter,
@@ -669,7 +670,15 @@ export class AdminService {
   public static async updatePassPurchaseStatus(
     id: string,
     newStatus: RegistrationStatus,
-    currentUser: JwtUserPayload
+    currentUser: JwtUserPayload,
+    providerVerificationFn?: (txnid: string) => Promise<{
+      verified: boolean;
+      status: string;
+      amount: number;
+      easepayid: string | null;
+      rawResponse?: Record<string, any>;
+      errorMessage?: string;
+    }>
   ): Promise<PassPurchaseDetail> {
     if (currentUser.role !== Role.ADMIN) {
       throw new HttpError("Access denied. Admin privileges required.", 403);
@@ -700,7 +709,7 @@ export class AdminService {
       }
 
       // 2. Perform authoritative multi-attempt verification
-      const verification = await EasebuzzService.verifyOrderPayment(id, "PASS");
+      const verification = await EasebuzzService.verifyOrderPayment(id, "PASS", providerVerificationFn);
 
       if (verification.decision === "ALREADY_CONFIRMED") {
         return this.sanitizePurchase(purchase) as unknown as PassPurchaseDetail;
@@ -757,12 +766,52 @@ export class AdminService {
     });
 
     if (newStatus === RegistrationStatus.CONFIRMED) {
-      // Automatic Festival Pass QR Email Delivery Hook (Safe / Simulated when disabled)
-      // Only trigger if any holder in this purchase has not yet received their QR email
       const refreshed = await prisma.passPurchase.findUnique({
         where: { id },
-        include: { holders: true },
+        include: {
+          pass: true,
+          payment: true,
+          holders: { orderBy: { holderIndex: "asc" } },
+        },
       });
+
+      // 1. Send Buyer Confirmation Email (if not already sent and payment is verified SUCCESS)
+      if (
+        refreshed &&
+        !refreshed.confirmationEmailSent &&
+        refreshed.payment?.status === PaymentStatus.SUCCESS
+      ) {
+        try {
+          await emailService.sendPassConfirmation(refreshed.email, {
+            ...refreshed,
+            payment: {
+              amount: refreshed.payment.amount,
+              status: "SUCCESS",
+              transactionId: refreshed.payment.transactionId,
+              gatewayReference: refreshed.payment.gatewayReference,
+              method: refreshed.payment.method,
+              paidAt: refreshed.payment.paidAt,
+            },
+          });
+
+          await prisma.passPurchase.update({
+            where: { id: refreshed.id },
+            data: {
+              confirmationEmailSent: true,
+              confirmationEmailSentAt: new Date(),
+            },
+          });
+          console.log(`[AdminService] Buyer pass confirmation email sent for ${refreshed.passNumber}`);
+        } catch (emailErr: any) {
+          console.error(
+            `[AdminService] Non-fatal: Buyer pass confirmation email failed for ${refreshed.passNumber}:`,
+            emailErr?.message
+          );
+        }
+      }
+
+      // 2. Automatic Festival Pass QR Email Delivery Hook (Safe / Simulated when disabled)
+      // Only trigger if any holder in this purchase has not yet received their QR email
       const unnotifiedHolders = (refreshed?.holders || []).filter((h) => !h.qrEmailSent);
       if (unnotifiedHolders.length > 0) {
         await PassQrEmailService.automaticDeliveryHook(id);

@@ -17,6 +17,14 @@ export interface PassConfirmationData {
   collegeName?: string | null;
   quantity: number;
   createdAt?: string | Date;
+  // Immutable Order Financial Snapshot
+  unitPrice?: any;
+  subtotal?: any;
+  discountAmount?: any;
+  finalAmount?: any;
+  currency?: string | null;
+  pricingPhaseName?: string | null;
+  orderSource?: string | null;
   pass?: {
     name?: string;
     subtitle?: string | null;
@@ -204,11 +212,69 @@ If you did not request this code, you can safely ignore this message.
 }
 
 /**
+ * Resolves authoritative amount for pass confirmation emails:
+ * - Complimentary/Barter: strictly zero.
+ * - Saved financial snapshot: authoritative agreed amount.
+ * - Verified payment amount: payment record amount.
+ * - Missing/ambiguous: clearly flagged as Under Review (never catalog price fallback).
+ */
+export function resolvePassConfirmationAmount(p: PassConfirmationData): {
+  displayAmount: string;
+  isComplimentary: boolean;
+  requiresReview: boolean;
+} {
+  const isComplimentary =
+    p.orderSource === "SPONSORED_BARTER" ||
+    p.orderSource === "MANUAL";
+
+  if (isComplimentary) {
+    return {
+      displayAmount: "₹0.00 (Complimentary)",
+      isComplimentary: true,
+      requiresReview: false,
+    };
+  }
+
+  // 1. Authoritative saved snapshot on PassPurchase
+  if (
+    p.finalAmount !== null &&
+    p.finalAmount !== undefined &&
+    p.finalAmount !== ""
+  ) {
+    const num = Number(p.finalAmount.toString());
+    return {
+      displayAmount: `₹${!isNaN(num) ? num.toFixed(2) : p.finalAmount.toString()}`,
+      isComplimentary: false,
+      requiresReview: false,
+    };
+  }
+
+  // 2. Authoritative payment amount if present from payment record
+  if (
+    p.payment?.amount !== null &&
+    p.payment?.amount !== undefined
+  ) {
+    const num = Number(p.payment.amount);
+    return {
+      displayAmount: `₹${!isNaN(num) ? num.toFixed(2) : p.payment.amount}`,
+      isComplimentary: false,
+      requiresReview: false,
+    };
+  }
+
+  // 3. Ambiguous / missing historical financial values: Do NOT invent catalog price!
+  return {
+    displayAmount: "Under Review",
+    isComplimentary: false,
+    requiresReview: true,
+  };
+}
+
+/**
  * Generates responsive branded HTML email for Pass Purchase Confirmation
  */
 export function generatePassPurchaseConfirmationHtml(p: PassConfirmationData): string {
-  const totalAmount =
-    p.payment?.amount ?? (p.pass?.price ? p.pass.price * p.quantity : 0);
+  const { displayAmount } = resolvePassConfirmationAmount(p);
   const formattedDate = p.createdAt
     ? new Date(p.createdAt).toLocaleString("en-IN", {
         dateStyle: "medium",
@@ -316,7 +382,7 @@ export function generatePassPurchaseConfirmationHtml(p: PassConfirmationData): s
               </tr>
               <tr>
                 <td style="width: 38%; min-width: 110px; padding: 8px 10px 8px 0; color: #E2E8F0; font-weight: 600; vertical-align: top; border-bottom: 1px solid rgba(255,255,255,0.08);">Amount Paid</td>
-                <td style="width: 62%; padding: 8px 0 8px 10px; font-weight: 700; color: #34D399; font-size: 15px; text-align: right; vertical-align: top; border-bottom: 1px solid rgba(255,255,255,0.08);">₹${totalAmount}</td>
+                <td style="width: 62%; padding: 8px 0 8px 10px; font-weight: 700; color: #34D399; font-size: 15px; text-align: right; vertical-align: top; border-bottom: 1px solid rgba(255,255,255,0.08);">${displayAmount}</td>
               </tr>
               ${p.payment?.transactionId ? `
               <tr>
@@ -368,9 +434,8 @@ export function generatePassPurchaseConfirmationHtml(p: PassConfirmationData): s
 /**
  * Generates plain text fallback for Pass Purchase Confirmation
  */
-function generatePassPurchaseConfirmationText(p: PassConfirmationData): string {
-  const totalAmount =
-    p.payment?.amount ?? (p.pass?.price ? p.pass.price * p.quantity : 0);
+export function generatePassPurchaseConfirmationText(p: PassConfirmationData): string {
+  const { displayAmount } = resolvePassConfirmationAmount(p);
   const passHolders = p.holders && p.holders.length > 0 ? p.holders : [];
   const additionalHolders = passHolders.filter((h) => (h.holderIndex || 0) > 1);
 
@@ -398,7 +463,7 @@ ORDER DETAILS:
 Pass Type:      ${p.pass?.name || "Euphoria General Pass"}
 Order Number:   ${p.passNumber}
 Quantity:       ${p.quantity} Pass(es)
-Total Amount:   ₹${totalAmount}
+Total Amount:   ${displayAmount}
 Payment Status: SUCCESS
 Transaction ID: ${p.payment?.transactionId || "Confirmed"}
 

@@ -174,6 +174,33 @@ export class PassQrEmailService {
     const deliveryMethod: "AUTOMATIC" | "MANUAL" | "BULK_MANUAL" | "RESEND" =
       options?.deliveryMethod || (isResend ? "RESEND" : "MANUAL");
 
+    // Guard: Prevent automatic delivery from resending if holder has already been sent their email
+    if (deliveryMethod === "AUTOMATIC" && holder.qrEmailSent && !isResend) {
+      console.log(
+        `[QR EMAIL DELIVERY: SKIPPED] Holder ${holder.fullName} (${holder.ticketNumber || holder.id}) already received QR email. Skipping automatic dispatch.`
+      );
+      return {
+        success: true,
+        status: (holder.qrEmailStatus as any) || "SENT",
+        result: "SENT",
+        message: "QR email has already been delivered to this pass holder.",
+        simulated: false,
+        realEmailsSent: 0,
+        holderId: holder.id,
+        holderName: holder.fullName,
+        ticketNumber: holder.ticketNumber,
+        passNumber: holder.passPurchase.passNumber,
+        recipient: targetEmail,
+        email: targetEmail,
+        isCustomRecipient,
+        isResend: false,
+        deliveryMethod,
+        qrEmailSent: true,
+        qrEmailSentAt: holder.qrEmailSentAt,
+        qrGeneratedAt: holder.qrGeneratedAt,
+      };
+    }
+
     const orderIdentifier = holder.passPurchase.passNumber || holder.ticketNumber || holder.id;
     const subject = isResend
       ? `Euphoria 2026 — [Resend] Your Festival Pass Entry QR (${orderIdentifier})`
@@ -212,12 +239,11 @@ export class PassQrEmailService {
       await prisma.passHolder.update({
         where: { id: holder.id },
         data: {
-          qrEmailSent: true,
-          qrEmailSentAt: now,
+          qrEmailSent: false,
+          qrEmailSentAt: null,
           qrDeliveryMethod: initialDeliveryMethod,
           qrDeliveryLogs: updatedLogs,
-          qrEmailStatus: DbQrDeliveryStatus.SENT,
-          qrEmailSendCount: (holder.qrEmailSendCount || 0) + 1,
+          qrEmailStatus: DbQrDeliveryStatus.NOT_SENT,
         },
       });
 
@@ -239,8 +265,8 @@ export class PassQrEmailService {
         isCustomRecipient,
         isResend,
         deliveryMethod,
-        qrEmailSent: true,
-        qrEmailSentAt: now,
+        qrEmailSent: false,
+        qrEmailSentAt: null,
         qrGeneratedAt: holder.qrGeneratedAt,
         preview: {
           subject,
@@ -511,6 +537,11 @@ export class PassQrEmailService {
     const batchMethod = options?.deliveryMethod || "AUTOMATIC";
 
     for (const h of purchase.holders) {
+      // Check 0: Prevent duplicate emails during automatic order delivery
+      if (batchMethod === "AUTOMATIC" && h.qrEmailSent) {
+        continue;
+      }
+
       // Check 1: Email validity
       if (!h.email || h.email.trim() === "") {
         skippedHolders.push({

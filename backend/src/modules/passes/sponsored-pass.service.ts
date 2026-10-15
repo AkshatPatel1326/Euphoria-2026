@@ -2,7 +2,7 @@ import crypto from "crypto";
 import * as XLSX from "xlsx";
 import { prisma } from "../../lib/prisma";
 import { HttpError } from "../../lib/errors";
-import { RegistrationStatus, ParticipantCategory } from "../../../generated/prisma/client";
+import { RegistrationStatus, ParticipantCategory, Prisma } from "../../../generated/prisma/client";
 import { generateTicketNumber, generateQrToken } from "./pass-qr.service";
 import { PassQrEmailService } from "./pass-qr-email.service";
 
@@ -604,6 +604,13 @@ export class SponsoredPassService {
               participantCategory: ParticipantCategory.OTHER_COLLEGE,
               collegeName: "Sponsored / Barter Partner",
               quantity: 1,
+              unitPrice: new Prisma.Decimal(0),
+              subtotal: new Prisma.Decimal(0),
+              discountAmount: new Prisma.Decimal(0),
+              finalAmount: new Prisma.Decimal(0),
+              currency: "INR",
+              pricingPhaseId: null,
+              pricingPhaseName: "Sponsored Barter",
               status: RegistrationStatus.CONFIRMED,
               orderSource: "SPONSORED_BARTER",
               isEmailVerified: true,

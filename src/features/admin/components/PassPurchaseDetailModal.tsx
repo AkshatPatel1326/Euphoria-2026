@@ -24,10 +24,12 @@ import {
   Calendar,
   BookOpen,
   Users,
+  AlertTriangle,
 } from "lucide-react";
 import { PaymentHistoryCard } from "./PaymentHistoryCard";
 import { PassHoldersQrSection } from "./PassHoldersQrSection";
 import { parsePaymentHistory, formatPaymentDateTime } from "@/lib/payment-history";
+import { resolvePassOrderFinance } from "@/lib/pass-csv-export";
 
 interface PassPurchaseDetailModalProps {
   purchase: AdminPassPurchase | null;
@@ -49,6 +51,7 @@ export function PassPurchaseDetailModal({
   if (!purchase) return null;
 
   const parsedPayment = parsePaymentHistory(purchase.payment, purchase.createdAt);
+  const finance = resolvePassOrderFinance(purchase);
 
   const getStatusBadge = (status: string) => {
     switch (status) {
@@ -272,8 +275,26 @@ export function PassPurchaseDetailModal({
                 )}
               </div>
               <div>
+                <span className="text-xs text-white/50 block">Pricing Phase</span>
+                <span className="font-medium text-white/90">
+                  {finance.pricingPhaseName || (finance.isComplimentary ? "Complimentary Phase" : "Standard Phase")}
+                </span>
+              </div>
+              <div>
                 <span className="text-xs text-white/50 block">Quantity</span>
                 <span className="font-bold text-white text-base">{purchase.quantity}</span>
+              </div>
+              <div>
+                <span className="text-xs text-white/50 block">Agreed Unit Price</span>
+                <span className="font-semibold text-white/90">
+                  {finance.isComplimentary ? (
+                    <span className="text-sky-300">₹0 (Free)</span>
+                  ) : finance.requiresReview ? (
+                    <span className="text-amber-300 text-xs">Requires Review</span>
+                  ) : (
+                    `₹${typeof finance.unitPrice === "number" ? finance.unitPrice.toLocaleString("en-IN") : finance.unitPrice}`
+                  )}
+                </span>
               </div>
               {purchase.pass.features && purchase.pass.features.length > 0 && (
                 <div className="sm:col-span-2">
@@ -302,19 +323,60 @@ export function PassPurchaseDetailModal({
           {/* Payment & Transaction Details */}
           <div>
             <h4 className="text-xs font-semibold uppercase tracking-wider text-white/50 flex items-center gap-1.5 mb-2.5">
-              <CreditCard className="size-3.5 text-emerald-400" /> Payment Details
+              <CreditCard className="size-3.5 text-emerald-400" /> Payment & Financial Details
             </h4>
+
+            {finance.requiresReview && (
+              <div className="mb-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200 flex items-start gap-2.5">
+                <AlertTriangle className="size-4 text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-semibold text-white">Historical Snapshot Missing:</span> This historical order does not contain an immutable financial snapshot or verified payment record. The amount requires administrative review before manual verification.
+                </div>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm bg-white/[0.03] p-3.5 rounded-xl border border-white/[0.06]">
               <div>
-                <span className="text-xs text-white/50 block">Total Amount</span>
-                <span className="text-lg font-bold text-emerald-400">
-                  ₹{purchase.payment?.amount ?? ((purchase.pass.price || 0) * purchase.quantity)}
-                </span>
+                <span className="text-xs text-white/50 block">Payable / Agreed Total</span>
+                {finance.isComplimentary ? (
+                  <div className="flex items-center gap-1.5 mt-0.5">
+                    <span className="text-lg font-bold text-sky-400">₹0</span>
+                    <Badge variant="outline" className="text-[10px] bg-sky-500/10 text-sky-300 border-sky-500/25 px-1.5 py-0">
+                      {purchase.orderSource === "SPONSORED_BARTER" ? "Sponsored Barter" : "Complimentary VIP"}
+                    </Badge>
+                  </div>
+                ) : finance.requiresReview ? (
+                  <div className="mt-1">
+                    <Badge variant="outline" className="text-xs bg-amber-500/15 text-amber-300 border-amber-500/30 font-semibold gap-1">
+                      <AlertTriangle className="size-3" /> Requires Review
+                    </Badge>
+                  </div>
+                ) : (
+                  <span className="text-lg font-bold text-emerald-400">
+                    ₹{typeof finance.amount === "number" ? finance.amount.toLocaleString("en-IN") : finance.amount}
+                  </span>
+                )}
               </div>
               <div>
                 <span className="text-xs text-white/50 block">Payment Status</span>
                 <div className="mt-0.5">{getPaymentBadge(purchase.payment?.status)}</div>
               </div>
+              {purchase.subtotal != null && Number(purchase.subtotal) !== Number(finance.amount) && (
+                <div>
+                  <span className="text-xs text-white/50 block">Subtotal</span>
+                  <span className="text-sm font-semibold text-white/90">
+                    ₹{Number(purchase.subtotal).toLocaleString("en-IN")}
+                  </span>
+                </div>
+              )}
+              {purchase.discountAmount != null && Number(purchase.discountAmount) > 0 && (
+                <div>
+                  <span className="text-xs text-white/50 block">Discount</span>
+                  <span className="text-sm font-semibold text-rose-400">
+                    -₹{Number(purchase.discountAmount).toLocaleString("en-IN")}
+                  </span>
+                </div>
+              )}
               <div>
                 <span className="text-xs text-white/50 block">Last Payment Attempt</span>
                 <span className="text-xs text-white font-medium block">

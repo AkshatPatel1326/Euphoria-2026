@@ -11,5 +11,5 @@
     "rootDir": "./"
   },
   "include": ["src/**/*", "prisma/**/*", "prisma7.config.ts"],
-  "exclude": ["node_modules", "dist", "src/test-guest-flow.ts", "src/test-verification.ts"]
+  "exclude": ["node_modules", "dist", "src/test-guest-flow.ts", "src/test-verification.ts", "src/scripts/**/*"]
 }

@@ -5,6 +5,7 @@ import {
   PaymentStatus,
   PaymentMethod,
   ParticipantCategory,
+  Prisma,
   type Pass,
 } from "../../../generated/prisma/client";
 import { HttpError } from "../../lib/errors";
@@ -361,11 +362,35 @@ export class PassService {
       })),
     ];
 
-    const unitPrice = pass.price || 0;
-    const totalAmount = unitPrice * quantity;
-    const isFree = totalAmount <= 0;
-
     return await prisma.$transaction(async (tx) => {
+      // 1. Determine configured price from active pricing phase or catalog fallback
+      const activePhase = await tx.passPricingPhase.findFirst({
+        where: {
+          passId: pass.id,
+          isActive: true,
+        },
+      });
+
+      let unitPriceDecimal: Prisma.Decimal;
+      let pricingPhaseId: string | null = null;
+      let pricingPhaseName: string | null = null;
+
+      if (activePhase) {
+        unitPriceDecimal = activePhase.price;
+        pricingPhaseId = activePhase.id;
+        pricingPhaseName = activePhase.phaseName;
+      } else {
+        unitPriceDecimal = new Prisma.Decimal(pass.price || 0);
+        pricingPhaseId = null;
+        pricingPhaseName = null;
+      }
+
+      const subtotalDecimal = unitPriceDecimal.mul(quantity);
+      const discountAmountDecimal = new Prisma.Decimal(0);
+      const finalAmountDecimal = subtotalDecimal.sub(discountAmountDecimal);
+      const isFree = finalAmountDecimal.lte(0);
+      const totalAmount = finalAmountDecimal.toNumber();
+
       let passNumber = generateFestivalPassId();
       let attempts = 0;
       while (await tx.passPurchase.findUnique({ where: { passNumber } })) {
@@ -394,6 +419,13 @@ export class PassService {
           referenceType,
           referenceName,
           quantity,
+          unitPrice: unitPriceDecimal,
+          subtotal: subtotalDecimal,
+          discountAmount: discountAmountDecimal,
+          finalAmount: finalAmountDecimal,
+          currency: "INR",
+          pricingPhaseId,
+          pricingPhaseName,
           status: initialStatus,
           isEmailVerified: true,
           emailVerifiedAt: new Date(),

@@ -49,7 +49,11 @@ import { AdminConfirmDialog } from "../components/AdminConfirmDialog";
 import { AdminDateRangeFilter, type DateRangeValue } from "../components/AdminDateRangeFilter";
 import { toast } from "sonner";
 import { parsePaymentHistory, formatPaymentDateTime } from "@/lib/payment-history";
-import { generatePassPurchasesCsv, generateReferralCsv } from "@/lib/pass-csv-export";
+import {
+  generatePassPurchasesCsv,
+  generateReferralCsv,
+  resolvePassOrderFinance,
+} from "@/lib/pass-csv-export";
 import {
   Search,
   Download,
@@ -73,6 +77,7 @@ import {
   Calendar,
   X,
   Users,
+  AlertCircle,
 } from "lucide-react";
 import { AdminPassHoldersTab } from "./AdminPassHoldersTab";
 
@@ -551,6 +556,44 @@ export function AdminPassesTab({
     }
   };
 
+  const renderOrderAmount = (purchase: AdminPassPurchase) => {
+    const finance = resolvePassOrderFinance(purchase);
+    if (finance.isComplimentary) {
+      return (
+        <div className="flex flex-col items-end">
+          <span className="font-bold text-sky-400 text-sm">₹0</span>
+          <span className="text-[10px] text-sky-300/80">
+            {purchase.orderSource === "SPONSORED_BARTER" ? "Barter" : "VIP"}
+          </span>
+        </div>
+      );
+    }
+    if (finance.requiresReview) {
+      return (
+        <div className="flex flex-col items-end">
+          <Badge
+            variant="outline"
+            className="border-amber-500/40 text-amber-300 bg-amber-500/15 font-semibold text-[10px] gap-1 px-1.5 py-0"
+          >
+            <AlertCircle className="size-2.5" /> Requires Review
+          </Badge>
+        </div>
+      );
+    }
+    return (
+      <div className="flex flex-col items-end">
+        <span className="font-bold text-emerald-400 text-sm">
+          ₹{typeof finance.amount === "number" ? finance.amount.toLocaleString("en-IN") : finance.amount}
+        </span>
+        {finance.pricingPhaseName && (
+          <span className="text-[10px] text-white/50 truncate max-w-[100px]">
+            {finance.pricingPhaseName}
+          </span>
+        )}
+      </div>
+    );
+  };
+
   return (
     <div className="space-y-4">
       {/* ── Festival Pass Area Sub-Navigation ── */}
@@ -919,9 +962,6 @@ export function AdminPassesTab({
             {/* Mobile Cards View (< md) */}
             <div className="block md:hidden divide-y divide-white/[0.06]">
               {filteredPurchases.map((purchase) => {
-                const orderAmount =
-                  purchase.payment?.amount ??
-                  (purchase.pass?.price || 0) * purchase.quantity;
                 return (
                   <div key={purchase.id} className="p-4 space-y-3 hover:bg-white/[0.02] transition-colors">
                     {/* Header: Order ID & Date */}
@@ -958,7 +998,7 @@ export function AdminPassesTab({
                         <p className="text-[11px] text-white/50">Quantity: {purchase.quantity}</p>
                       </div>
                       <div className="text-right">
-                        <span className="font-bold text-emerald-400 text-sm">₹{orderAmount}</span>
+                        {renderOrderAmount(purchase)}
                       </div>
                     </div>
 
@@ -1011,9 +1051,6 @@ export function AdminPassesTab({
                 </TableHeader>
                 <TableBody>
                   {filteredPurchases.map((purchase) => {
-                    const orderAmount =
-                      purchase.payment?.amount ??
-                      (purchase.pass?.price || 0) * purchase.quantity;
                     return (
                       <TableRow
                         key={purchase.id}
@@ -1049,8 +1086,8 @@ export function AdminPassesTab({
                         </TableCell>
 
                         {/* Amount */}
-                        <TableCell className="font-semibold text-emerald-400 whitespace-nowrap">
-                          ₹{orderAmount}
+                        <TableCell className="whitespace-nowrap">
+                          {renderOrderAmount(purchase)}
                         </TableCell>
 
                         {/* Order Status */}

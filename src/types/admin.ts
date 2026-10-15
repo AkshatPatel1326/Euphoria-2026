@@ -234,6 +234,17 @@ export interface AdminPassPurchase {
   referenceType?: "FACULTY" | "STUDENT" | string | null;
   referenceName?: string | null;
   quantity: number;
+  // Immutable Order Financial Snapshot (Exact Monetary Representation)
+  unitPrice?: number | string | null;
+  subtotal?: number | string | null;
+  discountAmount?: number | string | null;
+  discountType?: string | null;
+  discountCode?: string | null;
+  finalAmount?: number | string | null;
+  currency?: string;
+  pricingPhaseId?: string | null;
+  pricingPhaseName?: string | null;
+  orderSource?: string;
   holders?: AdminPassHolder[];
   isEmailVerified: boolean;
   emailVerifiedAt?: string | null;

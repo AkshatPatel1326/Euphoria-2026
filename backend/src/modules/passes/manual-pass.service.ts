@@ -1,7 +1,7 @@
 import crypto from "crypto";
 import { prisma } from "../../lib/prisma";
 import { HttpError } from "../../lib/errors";
-import { RegistrationStatus, ParticipantCategory } from "../../../generated/prisma/client";
+import { RegistrationStatus, ParticipantCategory, Prisma } from "../../../generated/prisma/client";
 import { generateTicketNumber, generateQrToken } from "./pass-qr.service";
 import { generateFestivalPassId } from "./pass.service";
 import { SponsoredPassService } from "./sponsored-pass.service";
@@ -235,6 +235,13 @@ export class ManualPassService {
           participantCategory: ParticipantCategory.OTHER_COLLEGE,
           collegeName: "Special Guest / Manual Pass",
           quantity: 1,
+          unitPrice: new Prisma.Decimal(0),
+          subtotal: new Prisma.Decimal(0),
+          discountAmount: new Prisma.Decimal(0),
+          finalAmount: new Prisma.Decimal(0),
+          currency: "INR",
+          pricingPhaseId: null,
+          pricingPhaseName: "Complimentary VIP",
           status: RegistrationStatus.CONFIRMED,
           orderSource: "MANUAL",
           isEmailVerified: true,

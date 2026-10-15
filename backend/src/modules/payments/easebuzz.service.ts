@@ -297,9 +297,22 @@ export class EasebuzzService {
         };
       }
 
-      const expectedAmount =
-        passPurchase.payment?.amount ??
-        ((passPurchase.pass?.price ?? 0) * (passPurchase.quantity || 1));
+      let expectedAmount: number;
+      if (passPurchase.orderSource === "SPONSORED_BARTER" || passPurchase.orderSource === "MANUAL") {
+        expectedAmount = 0;
+      } else if (passPurchase.finalAmount !== null && passPurchase.finalAmount !== undefined) {
+        expectedAmount = Number(passPurchase.finalAmount);
+      } else if (passPurchase.payment?.amount !== null && passPurchase.payment?.amount !== undefined) {
+        expectedAmount = passPurchase.payment.amount;
+      } else {
+        return {
+          eligible: false,
+          decision: "UNVERIFIABLE",
+          message: "Historical pass purchase lacks an authoritative agreed amount snapshot. Manual review required.",
+          expectedAmount: 0,
+          attemptsChecked: [],
+        };
+      }
       const payment = passPurchase.payment;
       const isAlreadyConfirmed = passPurchase.status === RegistrationStatus.CONFIRMED;
 
@@ -791,7 +804,23 @@ export class EasebuzzService {
         throw new HttpError(`Pass purchase is ${purchase.status.toLowerCase()} and cannot be paid`, 400);
       }
 
-      amount = (purchase.pass.price || 0) * purchase.quantity;
+      if (purchase.orderSource === "SPONSORED_BARTER" || purchase.orderSource === "MANUAL") {
+        throw new HttpError("This complimentary/barter pass does not require payment", 400);
+      }
+
+      let expectedOrderAmount: number;
+      if (purchase.finalAmount !== null && purchase.finalAmount !== undefined) {
+        expectedOrderAmount = Number(purchase.finalAmount);
+      } else if (purchase.payment?.amount !== null && purchase.payment?.amount !== undefined) {
+        expectedOrderAmount = purchase.payment.amount;
+      } else {
+        throw new HttpError(
+          "Historical order lacks an agreed financial snapshot. Manual review required before payment initiation.",
+          422
+        );
+      }
+
+      amount = expectedOrderAmount;
       if (amount <= 0) {
         throw new HttpError("This pass is free and does not require payment", 400);
       }
@@ -1196,14 +1225,24 @@ export class EasebuzzService {
     const frontendBaseUrl = process.env.APP_FRONTEND_URL || "http://localhost:5173";
 
     // 3. Amount Reconciliation
+    let expectedAmount = payment.amount;
+    if (payment.passPurchase) {
+      const pp = payment.passPurchase;
+      if (pp.orderSource === "SPONSORED_BARTER" || pp.orderSource === "MANUAL") {
+        expectedAmount = 0;
+      } else if (pp.finalAmount !== null && pp.finalAmount !== undefined) {
+        expectedAmount = Number(pp.finalAmount);
+      }
+    }
+
     const incomingAmount = parseFloat(body.amount);
-    if (isNaN(incomingAmount) || Math.abs(incomingAmount - payment.amount) > 0.01) {
+    if (isNaN(incomingAmount) || Math.abs(incomingAmount - expectedAmount) > 0.01) {
       console.error(
-        `[EasebuzzService] Amount mismatch for txnid ${txnid}! Stored: ${payment.amount}, Received: ${body.amount}`
+        `[EasebuzzService] Amount mismatch for txnid ${txnid}! Stored/Expected: ${expectedAmount}, Received: ${body.amount}`
       );
       throw new HttpError("Payment amount mismatch detected.", 400);
     }
-    console.log(`[EasebuzzService] Local amount comparison: PASSED (stored=${payment.amount}, received=${incomingAmount}) for txnid=${txnid}`);
+    console.log(`[EasebuzzService] Local amount comparison: PASSED (expected=${expectedAmount}, received=${incomingAmount}) for txnid=${txnid}`);
 
     // 4. Target Ownership Check
     if (body.udf1 && body.udf1 !== (payment.registrationId ? "REGISTRATION" : "PASS")) {
@@ -1263,9 +1302,9 @@ export class EasebuzzService {
         );
       }
 
-      if (Math.abs(s2sVerification.amount - payment.amount) > 0.01) {
+      if (Math.abs(s2sVerification.amount - expectedAmount) > 0.01) {
         console.error(
-          `[EasebuzzService] S2S verification amount mismatch for txnid ${txnid}: stored=${payment.amount}, gateway=${s2sVerification.amount}`
+          `[EasebuzzService] S2S verification amount mismatch for txnid ${txnid}: expected=${expectedAmount}, gateway=${s2sVerification.amount}`
         );
         throw new HttpError("Server-side transaction verification failed: gateway amount mismatch.", 400);
       }
