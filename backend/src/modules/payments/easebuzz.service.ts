@@ -9,6 +9,7 @@ import {
   PaymentMethod,
   RegistrationStatus,
   Role,
+  type Prisma,
 } from "../../../generated/prisma/client";
 import { HttpError } from "../../lib/errors";
 import { VerificationService } from "../verification/verification.service";
@@ -1446,18 +1447,18 @@ export class EasebuzzService {
           }
         } else if (payment.passPurchaseId) {
           const pp = payment.passPurchase;
+          const passPurchaseUpdateData: Prisma.PassPurchaseUpdateInput = {
+            status: RegistrationStatus.CONFIRMED,
+          };
+          if (pp && pp.finalAmount === null) {
+            passPurchaseUpdateData.finalAmount = incomingAmount;
+            passPurchaseUpdateData.unitPrice = incomingAmount / Math.max(1, pp.quantity || 1);
+            passPurchaseUpdateData.subtotal = incomingAmount;
+            passPurchaseUpdateData.currency = "INR";
+          }
           await tx.passPurchase.update({
             where: { id: payment.passPurchaseId },
-            data: {
-              status: RegistrationStatus.CONFIRMED,
-              ...(pp && pp.finalAmount === null ? {
-                finalAmount: incomingAmount,
-                unitPrice: incomingAmount / Math.max(1, pp.quantity || 1),
-                subtotal: incomingAmount,
-                currency: "INR",
-                priceSnapshotAt: new Date(),
-              } : {})
-            },
+            data: passPurchaseUpdateData,
           });
           // Auto-provision unique ticket numbers and QR tokens for all pass holders
           await PassQrService.provisionPassHolders(payment.passPurchaseId, tx);

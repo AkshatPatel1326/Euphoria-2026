@@ -724,18 +724,24 @@ export class AdminService {
 
     await prisma.$transaction(async (tx) => {
       // 1. Update PassPurchase status
+      const passPurchaseUpdateData: Prisma.PassPurchaseUpdateInput = {
+        status: newStatus,
+      };
+
+      if (
+        newStatus === RegistrationStatus.CONFIRMED &&
+        winningAttempt &&
+        purchase.finalAmount === null
+      ) {
+        passPurchaseUpdateData.finalAmount = winningAttempt.amount;
+        passPurchaseUpdateData.unitPrice = winningAttempt.amount / Math.max(1, purchase.quantity || 1);
+        passPurchaseUpdateData.subtotal = winningAttempt.amount;
+        passPurchaseUpdateData.currency = "INR";
+      }
+
       await tx.passPurchase.update({
         where: { id },
-        data: {
-          status: newStatus,
-          ...(newStatus === RegistrationStatus.CONFIRMED && winningAttempt && purchase.finalAmount === null ? {
-            finalAmount: winningAttempt.amount,
-            unitPrice: winningAttempt.amount / Math.max(1, purchase.quantity || 1),
-            subtotal: winningAttempt.amount,
-            currency: "INR",
-            priceSnapshotAt: new Date(),
-          } : {})
-        },
+        data: passPurchaseUpdateData,
       });
 
       // 2. If CONFIRMED and winning attempt verified, reconcile Payment record
@@ -744,28 +750,30 @@ export class AdminService {
           ? (purchase.payment.gatewayResponse as any).history
           : [];
 
-        await tx.payment.update({
-          where: { id: purchase.payment.id },
-          data: {
-            status: PaymentStatus.SUCCESS,
-            amount: winningAttempt.amount,
-            transactionId: winningAttempt.transactionId,
-            gatewayReference: winningAttempt.easepayid || purchase.payment.gatewayReference,
-            paidAt: winningAttempt.verifiedAt ? new Date(winningAttempt.verifiedAt) : new Date(),
-            gatewayResponse: {
-              ...(typeof purchase.payment.gatewayResponse === "object"
-                ? (purchase.payment.gatewayResponse as any)
-                : {}),
-              history: priorHistory,
-              manualVerificationAudit: {
-                verifiedAt: new Date().toISOString(),
-                adminId: currentUser.id,
-                adminEmail: currentUser.email,
-                winningTxnid: winningAttempt.transactionId,
-                easepayid: winningAttempt.easepayid,
-              },
+        const paymentUpdateData: Prisma.PaymentUpdateInput = {
+          status: PaymentStatus.SUCCESS,
+          amount: winningAttempt.amount,
+          transactionId: winningAttempt.transactionId,
+          gatewayReference: winningAttempt.easepayid || purchase.payment.gatewayReference,
+          paidAt: winningAttempt.verifiedAt ? new Date(winningAttempt.verifiedAt) : new Date(),
+          gatewayResponse: {
+            ...(typeof purchase.payment.gatewayResponse === "object"
+              ? (purchase.payment.gatewayResponse as any)
+              : {}),
+            history: priorHistory,
+            manualVerificationAudit: {
+              verifiedAt: new Date().toISOString(),
+              adminId: currentUser.id,
+              adminEmail: currentUser.email,
+              winningTxnid: winningAttempt.transactionId,
+              easepayid: winningAttempt.easepayid,
             },
           },
+        };
+
+        await tx.payment.update({
+          where: { id: purchase.payment.id },
+          data: paymentUpdateData,
         });
       }
 
