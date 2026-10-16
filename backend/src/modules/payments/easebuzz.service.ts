@@ -302,8 +302,35 @@ export class EasebuzzService {
         expectedAmount = 0;
       } else if (passPurchase.finalAmount !== null && passPurchase.finalAmount !== undefined) {
         expectedAmount = Number(passPurchase.finalAmount);
-      } else if (passPurchase.payment?.amount !== null && passPurchase.payment?.amount !== undefined) {
-        expectedAmount = passPurchase.payment.amount;
+      } else if (passPurchase.unitPrice !== null && passPurchase.unitPrice !== undefined) {
+        expectedAmount = Number(passPurchase.unitPrice) * (passPurchase.quantity || 1);
+      } else if (passPurchase.payment) {
+        const gw = passPurchase.payment.gatewayResponse as any;
+        const history = Array.isArray(gw?.history) ? gw.history : [];
+        const firstAttempt = history.find((h: any) => h?.attemptNumber === 1) || history[0];
+        if (
+          passPurchase.payment.status !== PaymentStatus.SUCCESS &&
+          firstAttempt &&
+          typeof firstAttempt.amount === "number" &&
+          !isNaN(firstAttempt.amount) &&
+          firstAttempt.amount > 0
+        ) {
+          expectedAmount = firstAttempt.amount;
+        } else if (
+          passPurchase.payment.amount !== null &&
+          passPurchase.payment.amount !== undefined &&
+          passPurchase.payment.amount > 0
+        ) {
+          expectedAmount = passPurchase.payment.amount;
+        } else {
+          return {
+            eligible: false,
+            decision: "UNVERIFIABLE",
+            message: "Historical pass purchase lacks an authoritative agreed amount snapshot. Manual review required.",
+            expectedAmount: 0,
+            attemptsChecked: [],
+          };
+        }
       } else {
         return {
           eligible: false,
@@ -482,6 +509,28 @@ export class EasebuzzService {
       if (gw.txnid) candidateTxnIds.push(String(gw.txnid).trim());
     }
 
+    const savedAttemptAmounts = new Map<string, number>();
+    if (payment.transactionId && typeof payment.amount === "number") {
+      savedAttemptAmounts.set(payment.transactionId.trim(), payment.amount);
+    }
+    if (gw && typeof gw === "object") {
+      if (gw.currentAttempt?.txnid && typeof gw.currentAttempt?.amount === "number") {
+        savedAttemptAmounts.set(String(gw.currentAttempt.txnid).trim(), gw.currentAttempt.amount);
+      }
+      if (gw.currentAttempt?.transactionId && typeof gw.currentAttempt?.amount === "number") {
+        savedAttemptAmounts.set(String(gw.currentAttempt.transactionId).trim(), gw.currentAttempt.amount);
+      }
+      if (Array.isArray(gw.history)) {
+        for (const h of gw.history) {
+          const hAmt = typeof h?.amount === "number" ? h.amount : parseFloat(h?.amount);
+          if (!isNaN(hAmt)) {
+            if (h?.txnid) savedAttemptAmounts.set(String(h.txnid).trim(), hAmt);
+            if (h?.transactionId) savedAttemptAmounts.set(String(h.transactionId).trim(), hAmt);
+          }
+        }
+      }
+    }
+
     const uniqueTxnIds = Array.from(new Set(candidateTxnIds)).filter((id) => id.length > 0);
 
     if (uniqueTxnIds.length === 0) {
@@ -545,9 +594,13 @@ export class EasebuzzService {
     for (const r of verificationResults) {
       const s2sStatus = (r.status || "").toLowerCase().trim();
       if (r.verified && (s2sStatus === "success" || s2sStatus === "successful")) {
-        // Validate amount tolerance (<= 0.01)
-        const amountMatches = Math.abs(r.amount - expectedAmount) <= 0.01;
-        if (!amountMatches) {
+        // Validate amount tolerance (<= 0.01) against order expected amount
+        const matchesOrderExpected = Math.abs(r.amount - expectedAmount) <= 0.01;
+        // Also validate that gateway amount matches what the application initiated for this specific attempt
+        const savedAttemptAmt = savedAttemptAmounts.get(r.txnid);
+        const matchesAttemptSaved = savedAttemptAmt === undefined || Math.abs(r.amount - savedAttemptAmt) <= 0.01;
+
+        if (!matchesOrderExpected || !matchesAttemptSaved) {
           amountMismatches.push(r);
           continue;
         }
@@ -811,8 +864,32 @@ export class EasebuzzService {
       let expectedOrderAmount: number;
       if (purchase.finalAmount !== null && purchase.finalAmount !== undefined) {
         expectedOrderAmount = Number(purchase.finalAmount);
-      } else if (purchase.payment?.amount !== null && purchase.payment?.amount !== undefined) {
-        expectedOrderAmount = purchase.payment.amount;
+      } else if (purchase.unitPrice !== null && purchase.unitPrice !== undefined) {
+        expectedOrderAmount = Number(purchase.unitPrice) * (purchase.quantity || 1);
+      } else if (purchase.payment) {
+        const gw = purchase.payment.gatewayResponse as any;
+        const history = Array.isArray(gw?.history) ? gw.history : [];
+        const firstAttempt = history.find((h: any) => h?.attemptNumber === 1) || history[0];
+        if (
+          purchase.payment.status !== PaymentStatus.SUCCESS &&
+          firstAttempt &&
+          typeof firstAttempt.amount === "number" &&
+          !isNaN(firstAttempt.amount) &&
+          firstAttempt.amount > 0
+        ) {
+          expectedOrderAmount = firstAttempt.amount;
+        } else if (
+          purchase.payment.amount !== null &&
+          purchase.payment.amount !== undefined &&
+          purchase.payment.amount > 0
+        ) {
+          expectedOrderAmount = purchase.payment.amount;
+        } else {
+          throw new HttpError(
+            "Historical order lacks an agreed financial snapshot. Manual review required before payment initiation.",
+            422
+          );
+        }
       } else {
         throw new HttpError(
           "Historical order lacks an agreed financial snapshot. Manual review required before payment initiation.",
@@ -1232,6 +1309,16 @@ export class EasebuzzService {
         expectedAmount = 0;
       } else if (pp.finalAmount !== null && pp.finalAmount !== undefined) {
         expectedAmount = Number(pp.finalAmount);
+      } else if (pp.unitPrice !== null && pp.unitPrice !== undefined) {
+        expectedAmount = Number(pp.unitPrice) * (pp.quantity || 1);
+      } else {
+        const gw = payment.gatewayResponse as any;
+        const histItem = Array.isArray(gw?.history)
+          ? gw.history.find((h: any) => h?.txnid === txnid || h?.transactionId === txnid)
+          : null;
+        if (histItem && typeof histItem.amount === "number" && !isNaN(histItem.amount)) {
+          expectedAmount = histItem.amount;
+        }
       }
     }
 
@@ -1327,7 +1414,7 @@ export class EasebuzzService {
           transactionId: txnid,
           gatewayReference: confirmedGatewayReference,
           easepayid: confirmedGatewayReference,
-          amount: payment.amount,
+          amount: incomingAmount,
           status: PaymentStatus.SUCCESS,
           method: mode,
         };
@@ -1336,6 +1423,8 @@ export class EasebuzzService {
           where: { id: payment.id },
           data: {
             status: PaymentStatus.SUCCESS,
+            amount: incomingAmount,
+            transactionId: txnid,
             gatewayReference: confirmedGatewayReference,
             method: mode,
             paidAt: new Date(),
@@ -1356,9 +1445,19 @@ export class EasebuzzService {
             await EventQrService.provisionEventRegistrationQr(payment.registrationId, tx);
           }
         } else if (payment.passPurchaseId) {
+          const pp = payment.passPurchase;
           await tx.passPurchase.update({
             where: { id: payment.passPurchaseId },
-            data: { status: RegistrationStatus.CONFIRMED },
+            data: {
+              status: RegistrationStatus.CONFIRMED,
+              ...(pp && pp.finalAmount === null ? {
+                finalAmount: incomingAmount,
+                unitPrice: incomingAmount / Math.max(1, pp.quantity || 1),
+                subtotal: incomingAmount,
+                currency: "INR",
+                priceSnapshotAt: new Date(),
+              } : {})
+            },
           });
           // Auto-provision unique ticket numbers and QR tokens for all pass holders
           await PassQrService.provisionPassHolders(payment.passPurchaseId, tx);

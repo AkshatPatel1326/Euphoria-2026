@@ -119,13 +119,49 @@ export function resolvePassOrderFinance(purchase: AdminPassPurchase): ResolvedOr
     };
   }
 
-  // 2. Authoritative payment amount if present from payment record
+  // 2. Unit price snapshot if finalAmount is missing
+  if (
+    purchase.unitPrice !== null &&
+    purchase.unitPrice !== undefined &&
+    purchase.unitPrice !== ""
+  ) {
+    const unitVal = Number(purchase.unitPrice);
+    if (!isNaN(unitVal)) {
+      const qty = Math.max(1, Number(purchase.quantity) || 1);
+      return {
+        amount: unitVal * qty,
+        unitPrice: unitVal,
+        pricingPhaseName: purchase.pricingPhaseName || "",
+        isComplimentary: false,
+        requiresReview: false,
+      };
+    }
+  }
+
+  // 3. Authoritative payment amount / historical attempt evidence
   if (
     purchase.payment?.amount !== null &&
     purchase.payment?.amount !== undefined
   ) {
-    const payAmount = Number(purchase.payment.amount);
     const qty = Math.max(1, Number(purchase.quantity) || 1);
+    const gw = purchase.payment.gatewayResponse as any;
+    const history = Array.isArray(gw?.history) ? gw.history : [];
+    const firstAttempt = history.find((h: any) => h?.attemptNumber === 1) || history[0];
+
+    // For unconfirmed orders where an accidental retry may have overwritten payment.amount,
+    // preserve the original attempt amount from history
+    let payAmount = Number(purchase.payment.amount);
+    if (
+      purchase.status !== "CONFIRMED" &&
+      purchase.payment.status !== "SUCCESS" &&
+      firstAttempt &&
+      typeof firstAttempt.amount === "number" &&
+      !isNaN(firstAttempt.amount) &&
+      firstAttempt.amount > 0
+    ) {
+      payAmount = firstAttempt.amount;
+    }
+
     return {
       amount: payAmount,
       unitPrice: Math.round((payAmount / qty) * 100) / 100,

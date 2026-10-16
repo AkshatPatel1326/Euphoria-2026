@@ -726,7 +726,16 @@ export class AdminService {
       // 1. Update PassPurchase status
       await tx.passPurchase.update({
         where: { id },
-        data: { status: newStatus },
+        data: {
+          status: newStatus,
+          ...(newStatus === RegistrationStatus.CONFIRMED && winningAttempt && purchase.finalAmount === null ? {
+            finalAmount: winningAttempt.amount,
+            unitPrice: winningAttempt.amount / Math.max(1, purchase.quantity || 1),
+            subtotal: winningAttempt.amount,
+            currency: "INR",
+            priceSnapshotAt: new Date(),
+          } : {})
+        },
       });
 
       // 2. If CONFIRMED and winning attempt verified, reconcile Payment record
@@ -739,6 +748,7 @@ export class AdminService {
           where: { id: purchase.payment.id },
           data: {
             status: PaymentStatus.SUCCESS,
+            amount: winningAttempt.amount,
             transactionId: winningAttempt.transactionId,
             gatewayReference: winningAttempt.easepayid || purchase.payment.gatewayReference,
             paidAt: winningAttempt.verifiedAt ? new Date(winningAttempt.verifiedAt) : new Date(),
