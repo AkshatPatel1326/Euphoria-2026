@@ -263,7 +263,7 @@ export function RegistrationFlow({
   const handleApplyFestivalPass = useCallback(async () => {
     const code = festivalPassInput.trim().toUpperCase();
     if (!code) {
-      setPassCouponError("Please enter your Festival Pass ID.");
+      setPassCouponError("Please enter your Festival Pass Ticket ID.");
       return;
     }
     setIsValidatingPass(true);
@@ -1733,7 +1733,7 @@ function ReviewStep({
                 FESTIVAL PASS HOLDER?
               </p>
               <p className="text-xs text-white/50 mt-0.5">
-                Enter your Festival Pass ID
+                Enter your Festival Pass Ticket ID
               </p>
             </div>
             {appliedPassId && (
@@ -1756,7 +1756,7 @@ function ReviewStep({
                       onApplyPass?.();
                     }
                   }}
-                  placeholder="EUPH-2026-PAS-XXXXXXXX"
+                  placeholder="EUPH-26-TKT-XXXXXXXX or Pass ID"
                   className="flex-1 bg-neutral-900/90 border border-white/[0.1] rounded-lg px-3 py-2 text-xs font-mono tracking-wider text-white uppercase placeholder:text-white/25 focus:outline-none focus:border-euphoria-aqua/50"
                   disabled={isValidatingPass}
                 />

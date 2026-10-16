@@ -46,6 +46,7 @@ export interface SingleQrDeliveryResult {
     recipientName?: string;
     ticketNumber: string | null;
     passNumber: string;
+    html?: string;
   };
 }
 
@@ -86,6 +87,118 @@ export class PassQrEmailService {
   public static isValidEmail(email: string | null | undefined): boolean {
     if (!email || typeof email !== "string") return false;
     return EMAIL_REGEX.test(email.trim());
+  }
+
+  /**
+   * Generates the transactional HTML template for a Festival Pass QR email.
+   * Renders the unique individual Ticket ID below the QR code (matching the Admin Portal).
+   */
+  public static generatePassQrEmailHtml(params: {
+    holder: {
+      fullName: string;
+      ticketNumber?: string | null;
+      id?: string;
+    };
+    passTypeName?: string;
+    cidQr?: string;
+  }): string {
+    const passTypeName = params.passTypeName || "ALL ACCESS FESTIVAL PASS";
+    const cidQr = params.cidQr || "festival-pass-qr@sage";
+    const ticketIdentifier = params.holder.ticketNumber || params.holder.id || "";
+
+    return `
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Euphoria 2026 — Festival Pass</title>
+</head>
+<body style="margin: 0; padding: 24px 12px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #06030a; color: #ffffff;">
+  <div style="max-width: 360px; margin: 0 auto; background: #0c0612; background: linear-gradient(180deg, #140b1e 0%, #0c0612 100%); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 20px; padding: 22px 18px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6); text-align: center;">
+
+    <!-- TOP BRANDING -->
+    <div style="font-size: 22px; font-weight: 900; letter-spacing: 0.14em; color: #ffffff; text-transform: uppercase; margin: 0 0 2px 0;">
+      EUPHORIA 2026
+    </div>
+    <div style="font-size: 9px; font-weight: 600; letter-spacing: 0.22em; color: #CBD5E1; text-transform: uppercase; margin-bottom: 8px;">
+      THE CELEBRATION BEYOND BOUNDARIES
+    </div>
+
+    <!-- DIVIDER -->
+    <div style="width: 36px; height: 1.5px; background: rgba(245, 158, 11, 0.5); margin: 0 auto 8px auto; border-radius: 9999px;"></div>
+
+    <!-- BADGE TITLE -->
+    <div style="font-size: 11px; font-weight: 700; letter-spacing: 0.18em; color: #F59E0B; text-transform: uppercase; margin-bottom: 14px;">
+      FESTIVAL PASS
+    </div>
+
+    <!-- HOLDER INFO -->
+    <div style="margin-bottom: 12px;">
+      <div style="font-size: 9px; letter-spacing: 0.15em; font-weight: 600; color: #94A3B8; text-transform: uppercase; margin-bottom: 2px;">
+        PASS HOLDER
+      </div>
+      <div style="font-size: 20px; font-weight: 800; color: #ffffff; letter-spacing: -0.01em; text-transform: capitalize; margin-bottom: 2px;">
+        ${params.holder.fullName}
+      </div>
+      <div style="font-size: 12px; font-weight: 600; color: #D8B4FE;">
+        ${passTypeName}
+      </div>
+    </div>
+
+    <!-- QR CODE — PRIMARY FUNCTIONAL ELEMENT -->
+    <div style="margin: 12px 0; text-align: center;">
+      <div style="display: inline-block; background-color: #ffffff; padding: 10px; border-radius: 14px; border: 1px solid rgba(255,255,255,0.2); box-shadow: 0 4px 12px rgba(0,0,0,0.3);">
+        <img src="cid:${cidQr}" alt="Entry QR" width="220" height="220" style="display: block; width: 220px; height: 220px; image-rendering: pixelated; margin: 0 auto;" />
+      </div>
+      <div style="margin-top: 10px;">
+        <span style="display: inline-block; padding: 4px 14px; border-radius: 9999px; background: rgba(16, 185, 129, 0.15); border: 1px solid #10B981; font-size: 11px; font-weight: 700; color: #34D399; letter-spacing: 0.03em;">
+          Show this QR at entry
+        </span>
+      </div>
+    </div>
+
+    <!-- TICKET ID -->
+    <div style="background: #181126; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 12px; padding: 8px 14px; margin: 12px 0;">
+      <div style="font-size: 8.5px; font-weight: 600; letter-spacing: 0.12em; color: #94A3B8; text-transform: uppercase;">
+        TICKET ID
+      </div>
+      <div style="font-family: monospace; font-size: 13px; font-weight: 800; color: #F8FAFC; letter-spacing: 0.08em; margin-top: 2px;">
+        ${ticketIdentifier}
+      </div>
+    </div>
+
+    <!-- FESTIVAL PASS VALIDITY -->
+    <div style="border-top: 1px solid rgba(255, 255, 255, 0.08); padding-top: 10px; margin-bottom: 12px;">
+      <div style="font-size: 8.5px; font-weight: 600; letter-spacing: 0.15em; color: #94A3B8; text-transform: uppercase; margin-bottom: 6px;">
+        FESTIVAL PASS VALIDITY
+      </div>
+      <table width="100%" cellpadding="0" cellspacing="4" style="text-align: center;">
+        <tr>
+          <td width="33%" style="background: rgba(18, 13, 28, 0.6); border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 8px; padding: 6px 4px; color: #64748B; text-decoration: line-through;">
+            <div style="font-size: 9.5px; font-weight: 700;">28 OCT 2026</div>
+            <div style="font-size: 7.5px; color: #64748B; text-transform: uppercase;">Disabled</div>
+          </td>
+          <td width="33%" style="background: #181126; border: 1px solid rgba(16, 185, 129, 0.4); border-radius: 8px; padding: 6px 4px; color: #ffffff;">
+            <div style="font-size: 9.5px; font-weight: 800;">29 OCT 2026</div>
+            <div style="font-size: 7.5px; font-weight: 700; color: #34D399; text-transform: uppercase;">Active</div>
+          </td>
+          <td width="33%" style="background: #181126; border: 1px solid rgba(16, 185, 129, 0.4); border-radius: 8px; padding: 6px 4px; color: #ffffff;">
+            <div style="font-size: 9.5px; font-weight: 800;">30 OCT 2026</div>
+            <div style="font-size: 7.5px; font-weight: 700; color: #34D399; text-transform: uppercase;">Active</div>
+          </td>
+        </tr>
+      </table>
+    </div>
+
+    <!-- FOOTER: UNIVERSITY BRANDING -->
+    <div style="border-top: 1px solid rgba(255, 255, 255, 0.08); padding-top: 8px; font-size: 9.5px; font-weight: 700; letter-spacing: 0.18em; color: #94A3B8; text-transform: uppercase;">
+      SAGE UNIVERSITY INDORE
+    </div>
+  </div>
+</body>
+</html>
+    `.trim();
   }
 
   /**
@@ -275,6 +388,10 @@ export class PassQrEmailService {
           holderName: holder.fullName,
           ticketNumber: holder.ticketNumber,
           passNumber: holder.passPurchase.passNumber,
+          html: PassQrEmailService.generatePassQrEmailHtml({
+            holder,
+            passTypeName: holder.passPurchase.pass?.name,
+          }),
         },
       };
     }
@@ -310,100 +427,11 @@ export class PassQrEmailService {
 
       const passTypeName = holder.passPurchase.pass?.name || "ALL ACCESS FESTIVAL PASS";
       const cidQr = "festival-pass-qr@sage";
-
-      const passHtml = `
-<!DOCTYPE html>
-<html>
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Euphoria 2026 — Festival Pass</title>
-</head>
-<body style="margin: 0; padding: 24px 12px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #06030a; color: #ffffff;">
-  <div style="max-width: 360px; margin: 0 auto; background: #0c0612; background: linear-gradient(180deg, #140b1e 0%, #0c0612 100%); border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 20px; padding: 22px 18px; box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6); text-align: center;">
-
-    <!-- TOP BRANDING -->
-    <div style="font-size: 22px; font-weight: 900; letter-spacing: 0.14em; color: #ffffff; text-transform: uppercase; margin: 0 0 2px 0;">
-      EUPHORIA 2026
-    </div>
-    <div style="font-size: 9px; font-weight: 600; letter-spacing: 0.22em; color: #CBD5E1; text-transform: uppercase; margin-bottom: 8px;">
-      THE CELEBRATION BEYOND BOUNDARIES
-    </div>
-
-    <!-- DIVIDER -->
-    <div style="width: 36px; height: 1.5px; background: rgba(245, 158, 11, 0.5); margin: 0 auto 8px auto; border-radius: 9999px;"></div>
-
-    <!-- BADGE TITLE -->
-    <div style="font-size: 11px; font-weight: 700; letter-spacing: 0.18em; color: #F59E0B; text-transform: uppercase; margin-bottom: 14px;">
-      FESTIVAL PASS
-    </div>
-
-    <!-- HOLDER INFO -->
-    <div style="margin-bottom: 12px;">
-      <div style="font-size: 9px; letter-spacing: 0.15em; font-weight: 600; color: #94A3B8; text-transform: uppercase; margin-bottom: 2px;">
-        PASS HOLDER
-      </div>
-      <div style="font-size: 20px; font-weight: 800; color: #ffffff; letter-spacing: -0.01em; text-transform: capitalize; margin-bottom: 2px;">
-        ${holder.fullName}
-      </div>
-      <div style="font-size: 12px; font-weight: 600; color: #D8B4FE;">
-        ${passTypeName}
-      </div>
-    </div>
-
-    <!-- QR CODE — PRIMARY FUNCTIONAL ELEMENT -->
-    <div style="margin: 12px 0; text-align: center;">
-      <div style="display: inline-block; background-color: #ffffff; padding: 10px; border-radius: 14px; border: 1px solid rgba(255,255,255,0.2); box-shadow: 0 4px 12px rgba(0,0,0,0.3);">
-        <img src="cid:${cidQr}" alt="Entry QR" width="220" height="220" style="display: block; width: 220px; height: 220px; image-rendering: pixelated; margin: 0 auto;" />
-      </div>
-      <div style="margin-top: 10px;">
-        <span style="display: inline-block; padding: 4px 14px; border-radius: 9999px; background: rgba(16, 185, 129, 0.15); border: 1px solid #10B981; font-size: 11px; font-weight: 700; color: #34D399; letter-spacing: 0.03em;">
-          Show this QR at entry
-        </span>
-      </div>
-    </div>
-
-    <!-- ORDER ID -->
-    <div style="background: #181126; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 12px; padding: 8px 14px; margin: 12px 0;">
-      <div style="font-size: 8.5px; font-weight: 600; letter-spacing: 0.12em; color: #94A3B8; text-transform: uppercase;">
-        ORDER ID
-      </div>
-      <div style="font-family: monospace; font-size: 13px; font-weight: 800; color: #F8FAFC; letter-spacing: 0.08em; margin-top: 2px;">
-        ${orderIdentifier}
-      </div>
-    </div>
-
-    <!-- FESTIVAL PASS VALIDITY -->
-    <div style="border-top: 1px solid rgba(255, 255, 255, 0.08); padding-top: 10px; margin-bottom: 12px;">
-      <div style="font-size: 8.5px; font-weight: 600; letter-spacing: 0.15em; color: #94A3B8; text-transform: uppercase; margin-bottom: 6px;">
-        FESTIVAL PASS VALIDITY
-      </div>
-      <table width="100%" cellpadding="0" cellspacing="4" style="text-align: center;">
-        <tr>
-          <td width="33%" style="background: rgba(18, 13, 28, 0.6); border: 1px solid rgba(255, 255, 255, 0.06); border-radius: 8px; padding: 6px 4px; color: #64748B; text-decoration: line-through;">
-            <div style="font-size: 9.5px; font-weight: 700;">28 OCT 2026</div>
-            <div style="font-size: 7.5px; color: #64748B; text-transform: uppercase;">Disabled</div>
-          </td>
-          <td width="33%" style="background: #181126; border: 1px solid rgba(16, 185, 129, 0.4); border-radius: 8px; padding: 6px 4px; color: #ffffff;">
-            <div style="font-size: 9.5px; font-weight: 800;">29 OCT 2026</div>
-            <div style="font-size: 7.5px; font-weight: 700; color: #34D399; text-transform: uppercase;">Active</div>
-          </td>
-          <td width="33%" style="background: #181126; border: 1px solid rgba(16, 185, 129, 0.4); border-radius: 8px; padding: 6px 4px; color: #ffffff;">
-            <div style="font-size: 9.5px; font-weight: 800;">30 OCT 2026</div>
-            <div style="font-size: 7.5px; font-weight: 700; color: #34D399; text-transform: uppercase;">Active</div>
-          </td>
-        </tr>
-      </table>
-    </div>
-
-    <!-- FOOTER: UNIVERSITY BRANDING -->
-    <div style="border-top: 1px solid rgba(255, 255, 255, 0.08); padding-top: 8px; font-size: 9.5px; font-weight: 700; letter-spacing: 0.18em; color: #94A3B8; text-transform: uppercase;">
-      SAGE UNIVERSITY INDORE
-    </div>
-  </div>
-</body>
-</html>
-      `.trim();
+      const passHtml = PassQrEmailService.generatePassQrEmailHtml({
+        holder,
+        passTypeName,
+        cidQr,
+      });
 
       await transporter.sendMail({
         from,

@@ -268,6 +268,21 @@ export class PaymentSimulationService {
               standupRegistrationId: registration.registrationNumber,
             },
           });
+
+          const matchedHolder = await tx.passHolder.findFirst({
+            where: { ticketNumber: registration.appliedPassId },
+            include: { passPurchase: true },
+          });
+
+          if (matchedHolder && matchedHolder.passPurchase.quantity === 1) {
+            await tx.passPurchase.update({
+              where: { id: matchedHolder.passPurchaseId },
+              data: {
+                standupDiscountUsed: true,
+                standupRegistrationId: registration.registrationNumber,
+              },
+            });
+          }
         }
 
         return {

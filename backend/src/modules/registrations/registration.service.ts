@@ -375,6 +375,7 @@ export class RegistrationService {
         eventLock.name.toLowerCase().includes("pankaj");
 
       let appliedPassNumber: string | null = null;
+      let passPurchaseIdToUpdate: string | null = null;
       let passDiscountAmount = 0;
       let finalPayableFee = eventLock.fee; // Default: ₹199 for Standup, or normal fee for other events
 
@@ -385,60 +386,162 @@ export class RegistrationService {
           throw new HttpError("Festival Pass coupon discount is only applicable for Standup Comedy.", 400);
         }
 
-        // Row-level lock the PassPurchase row using SELECT ... FOR UPDATE to serialize concurrent requests
-        const lockedPasses = await tx.$queryRaw<
+        // 1. First, check if enteredPassId matches a PassHolder ticketNumber
+        const lockedHolders = await tx.$queryRaw<
           Array<{
             id: string;
-            passNumber: string;
-            status: string;
-            standupDiscountUsed: boolean;
-            standupRegistrationId: string | null;
+            ticketNumber: string;
+            passPurchaseId: string;
+            isActive: boolean;
+            fullName: string;
           }>
         >`
-          SELECT id, "passNumber", status, "standupDiscountUsed", "standupRegistrationId"
-          FROM "PassPurchase"
-          WHERE UPPER("passNumber") = ${enteredPassId}
+          SELECT id, "ticketNumber", "passPurchaseId", "isActive", "fullName"
+          FROM "PassHolder"
+          WHERE UPPER("ticketNumber") = ${enteredPassId}
           FOR UPDATE
         `;
 
-        if (!lockedPasses || lockedPasses.length === 0) {
-          throw new HttpError("Invalid or inactive Festival Pass.", 400);
+        if (lockedHolders && lockedHolders.length > 0) {
+          const holderRow = lockedHolders[0];
+
+          if (!holderRow.isActive) {
+            throw new HttpError("This Festival Pass ticket is inactive or revoked.", 400);
+          }
+
+          // Lock parent PassPurchase
+          const lockedPurchases = await tx.$queryRaw<
+            Array<{
+              id: string;
+              passNumber: string;
+              status: string;
+              quantity: number;
+              standupDiscountUsed: boolean;
+              standupRegistrationId: string | null;
+            }>
+          >`
+            SELECT id, "passNumber", status, quantity, "standupDiscountUsed", "standupRegistrationId"
+            FROM "PassPurchase"
+            WHERE id = ${holderRow.passPurchaseId}
+            FOR UPDATE
+          `;
+
+          if (!lockedPurchases || lockedPurchases.length === 0) {
+            throw new HttpError("Invalid or inactive Festival Pass.", 400);
+          }
+
+          const purchaseRow = lockedPurchases[0];
+
+          if (purchaseRow.status !== "CONFIRMED") {
+            throw new HttpError("Invalid or inactive Festival Pass.", 400);
+          }
+
+          // Verify pass payment status
+          const passPayment = await tx.payment.findFirst({
+            where: { passPurchaseId: purchaseRow.id },
+          });
+
+          if (!passPayment || (passPayment.status !== PaymentStatus.SUCCESS && passPayment.amount > 0)) {
+            throw new HttpError("Invalid or inactive Festival Pass.", 400);
+          }
+
+          // Prevent duplicate usage of this specific ticket
+          const existingRegWithPass = await tx.registration.findFirst({
+            where: {
+              appliedPassId: holderRow.ticketNumber,
+              status: { in: [RegistrationStatus.CONFIRMED, RegistrationStatus.PENDING] },
+            },
+          });
+
+          if (existingRegWithPass) {
+            throw new HttpError("This Festival Pass ticket has already been used for Standup Comedy.", 400);
+          }
+
+          // If single-pass order, also check if pass was previously marked used
+          if (
+            purchaseRow.quantity === 1 &&
+            (purchaseRow.standupDiscountUsed || purchaseRow.standupRegistrationId)
+          ) {
+            throw new HttpError("This Festival Pass ticket has already been used for Standup Comedy.", 400);
+          }
+
+          appliedPassNumber = holderRow.ticketNumber;
+          if (purchaseRow.quantity === 1) {
+            passPurchaseIdToUpdate = purchaseRow.id;
+          }
+          passDiscountAmount = Math.max(0, eventLock.fee - 49); // 199 - 49 = 150
+          finalPayableFee = 49;
+        } else {
+          // 2. Fallback: check if enteredPassId matches a PassPurchase passNumber (legacy single-pass Order ID)
+          const lockedPasses = await tx.$queryRaw<
+            Array<{
+              id: string;
+              passNumber: string;
+              status: string;
+              quantity: number;
+              standupDiscountUsed: boolean;
+              standupRegistrationId: string | null;
+            }>
+          >`
+            SELECT id, "passNumber", status, quantity, "standupDiscountUsed", "standupRegistrationId"
+            FROM "PassPurchase"
+            WHERE UPPER("passNumber") = ${enteredPassId}
+            FOR UPDATE
+          `;
+
+          if (!lockedPasses || lockedPasses.length === 0) {
+            throw new HttpError("Invalid or inactive Festival Pass.", 400);
+          }
+
+          const passRow = lockedPasses[0];
+
+          // Reject bulk orders using shared Order ID
+          if (passRow.quantity > 1) {
+            throw new HttpError(
+              "This is a bulk order. Please enter your individual Ticket ID (e.g. EUPH-26-TKT-...) to claim your Standup Comedy discount.",
+              400
+            );
+          }
+
+          if (passRow.status !== "CONFIRMED") {
+            throw new HttpError("Invalid or inactive Festival Pass.", 400);
+          }
+
+          if (passRow.standupDiscountUsed || passRow.standupRegistrationId) {
+            throw new HttpError("This Festival Pass has already been used for Standup Comedy.", 400);
+          }
+
+          // Verify pass payment status
+          const passPayment = await tx.payment.findFirst({
+            where: { passPurchaseId: passRow.id },
+          });
+
+          if (!passPayment || (passPayment.status !== PaymentStatus.SUCCESS && passPayment.amount > 0)) {
+            throw new HttpError("Invalid or inactive Festival Pass.", 400);
+          }
+
+          const singleHolder = await tx.passHolder.findFirst({
+            where: { passPurchaseId: passRow.id, isActive: true },
+          });
+
+          // Prevent duplicate usage from any existing active registration
+          const checkIds = [passRow.passNumber, singleHolder?.ticketNumber].filter(Boolean) as string[];
+          const existingRegWithPass = await tx.registration.findFirst({
+            where: {
+              appliedPassId: { in: checkIds },
+              status: { in: [RegistrationStatus.CONFIRMED, RegistrationStatus.PENDING] },
+            },
+          });
+
+          if (existingRegWithPass) {
+            throw new HttpError("This Festival Pass has already been used for Standup Comedy.", 400);
+          }
+
+          appliedPassNumber = singleHolder?.ticketNumber || passRow.passNumber;
+          passPurchaseIdToUpdate = passRow.id;
+          passDiscountAmount = Math.max(0, eventLock.fee - 49); // 199 - 49 = 150
+          finalPayableFee = 49;
         }
-
-        const passRow = lockedPasses[0];
-
-        if (passRow.status !== "CONFIRMED") {
-          throw new HttpError("Invalid or inactive Festival Pass.", 400);
-        }
-
-        if (passRow.standupDiscountUsed || passRow.standupRegistrationId) {
-          throw new HttpError("This Festival Pass has already been used for Standup Comedy.", 400);
-        }
-
-        // Verify pass payment status
-        const passPayment = await tx.payment.findFirst({
-          where: { passPurchaseId: passRow.id },
-        });
-
-        if (!passPayment || (passPayment.status !== PaymentStatus.SUCCESS && passPayment.amount > 0)) {
-          throw new HttpError("Invalid or inactive Festival Pass.", 400);
-        }
-
-        // Prevent duplicate usage from any existing active registration
-        const existingRegWithPass = await tx.registration.findFirst({
-          where: {
-            appliedPassId: passRow.passNumber,
-            status: { in: [RegistrationStatus.CONFIRMED, RegistrationStatus.PENDING] },
-          },
-        });
-
-        if (existingRegWithPass) {
-          throw new HttpError("This Festival Pass has already been used for Standup Comedy.", 400);
-        }
-
-        appliedPassNumber = passRow.passNumber;
-        passDiscountAmount = Math.max(0, eventLock.fee - 49); // 199 - 49 = 150
-        finalPayableFee = 49;
       }
 
       // 8b. Handle Event Options / Disciplines pricing and validation
@@ -558,10 +661,10 @@ export class RegistrationService {
         },
       });
 
-      // 11. Mark Pass as used for Standup Comedy atomically
-      if (appliedPassNumber) {
+      // 11. Mark Pass as used for Standup Comedy atomically (for single-pass purchases)
+      if (passPurchaseIdToUpdate) {
         await tx.passPurchase.update({
-          where: { passNumber: appliedPassNumber },
+          where: { id: passPurchaseIdToUpdate },
           data: {
             standupDiscountUsed: true,
             standupRegistrationId: registration.registrationNumber,

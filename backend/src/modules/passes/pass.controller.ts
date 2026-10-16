@@ -85,7 +85,13 @@ export const validatePassCouponHandler = async (
   next: NextFunction
 ): Promise<void> => {
   try {
-    const rawPassId = req.body.passId || req.body.couponCode || req.body.code || "";
+    const rawPassId =
+      req.body.passId ||
+      req.body.ticketNumber ||
+      req.body.ticketId ||
+      req.body.couponCode ||
+      req.body.code ||
+      "";
     const eventId = req.body.eventId || undefined;
 
     const result = await PassService.validatePassCoupon(rawPassId, eventId);

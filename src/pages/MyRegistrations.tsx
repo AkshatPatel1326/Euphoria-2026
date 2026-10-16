@@ -17,6 +17,8 @@ import {
   Hash,
   ExternalLink,
   AlertCircle,
+  Copy,
+  Check,
 } from "lucide-react";
 import { Navbar } from "@/components/layout/Navbar";
 import { Footer } from "@/components/layout/Footer";
@@ -88,6 +90,7 @@ interface GuestPassPurchase {
     fullName: string;
     email: string;
     phone: string;
+    ticketNumber?: string | null;
   }[];
 }
 
@@ -108,6 +111,14 @@ export default function MyRegistrations() {
 
   const [resumingId, setResumingId] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [copiedTicket, setCopiedTicket] = useState<string | null>(null);
+
+  const handleCopyTicket = (ticket: string) => {
+    if (!ticket) return;
+    navigator.clipboard.writeText(ticket);
+    setCopiedTicket(ticket);
+    setTimeout(() => setCopiedTicket(null), 2000);
+  };
 
   // Reset scroll position to top when route loads
   useEffect(() => {
@@ -744,30 +755,63 @@ export default function MyRegistrations() {
                           </div>
                         </div>
 
-                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
                           <div>
                             <span className="text-[10px] font-semibold tracking-wider uppercase text-white/40 block mb-0.5">
-                              Pass Number
+                              Order ID
                             </span>
                             <span className="font-mono font-bold text-euphoria-gold">
                               {purchase.passNumber}
                             </span>
                           </div>
-                          <div>
-                            <span className="text-[10px] font-semibold tracking-wider uppercase text-white/40 block mb-0.5">
-                              Quantity
-                            </span>
-                            <span className="text-white/80">{purchase.quantity} Attendee(s)</span>
-                          </div>
+                          {purchase.quantity === 1 ? (
+                            <div>
+                              <span className="text-[10px] font-semibold tracking-wider uppercase text-white/40 block mb-0.5">
+                                Ticket ID
+                              </span>
+                              {purchase.holders && purchase.holders[0]?.ticketNumber ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyTicket(purchase.holders![0].ticketNumber!)}
+                                  title="Click to copy Ticket ID"
+                                  className="inline-flex items-center gap-1 font-mono font-bold text-euphoria-aqua hover:underline cursor-pointer group"
+                                >
+                                  <span>{purchase.holders[0].ticketNumber}</span>
+                                  {copiedTicket === purchase.holders[0].ticketNumber ? (
+                                    <Check className="size-3 text-emerald-400 shrink-0" />
+                                  ) : (
+                                    <Copy className="size-3 text-euphoria-aqua/60 group-hover:text-euphoria-aqua shrink-0" />
+                                  )}
+                                </button>
+                              ) : (
+                                <span className="text-white/40 font-mono text-[11px]">
+                                  Pending
+                                </span>
+                              )}
+                            </div>
+                          ) : (
+                            <div>
+                              <span className="text-[10px] font-semibold tracking-wider uppercase text-white/40 block mb-0.5">
+                                Quantity
+                              </span>
+                              <span className="text-white/80">{purchase.quantity} Attendee(s)</span>
+                            </div>
+                          )}
                           <div>
                             <span className="text-[10px] font-semibold tracking-wider uppercase text-white/40 block mb-0.5">
                               Pass Holder
                             </span>
                             <span className="text-white/80">{purchase.fullName}</span>
                           </div>
+                          <div>
+                            <span className="text-[10px] font-semibold tracking-wider uppercase text-white/40 block mb-0.5">
+                              Pass Type
+                            </span>
+                            <span className="text-white/80">{purchase.pass?.name || "Festival Pass"}</span>
+                          </div>
                         </div>
 
-                        {/* Pass Holders Info if bulk purchase */}
+                        {/* Pass Holders Info */}
                         {((purchase.holders && purchase.holders.length > 0) || purchase.quantity > 1) && (
                           <div className="p-3.5 rounded-xl bg-euphoria-gold/[0.04] border border-euphoria-gold/15 text-xs space-y-2">
                             <div className="flex items-center justify-between">
@@ -787,7 +831,9 @@ export default function MyRegistrations() {
                                         id: "primary",
                                         holderIndex: 1,
                                         fullName: purchase.fullName,
+                                        email: purchase.email,
                                         phone: purchase.phone,
+                                        ticketNumber: purchase.holders[0]?.ticketNumber || null,
                                       },
                                       ...purchase.holders,
                                     ]
@@ -796,28 +842,58 @@ export default function MyRegistrations() {
                                       id: "primary",
                                       holderIndex: 1,
                                       fullName: purchase.fullName,
+                                      email: purchase.email,
                                       phone: purchase.phone,
+                                      ticketNumber: null,
                                     },
                                   ]
-                              ).map((h, i) => {
-                                const isPrimary = h.holderIndex === 1 || i === 0;
-                                return (
-                                  <div
-                                    key={h.id || i}
-                                    className="flex items-center justify-between text-white/75 bg-white/[0.02] px-2.5 py-1 rounded"
-                                  >
-                                    <span>
-                                      {h.holderIndex || i + 1}. {h.fullName}{" "}
-                                      {isPrimary && (
-                                        <span className="text-[9px] text-euphoria-gold uppercase font-bold ml-1">
-                                          (Primary)
+                              )
+                                .slice()
+                                .sort((a, b) => (a.holderIndex || 0) - (b.holderIndex || 0))
+                                .map((h, i) => {
+                                  const isPrimary = h.holderIndex === 1 || i === 0;
+                                  return (
+                                    <div
+                                      key={h.id || i}
+                                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 sm:gap-2 text-white/80 bg-white/[0.02] hover:bg-white/[0.04] px-3 py-2 rounded-lg border border-white/[0.04] transition-colors"
+                                    >
+                                      <div className="flex items-center gap-2 flex-wrap">
+                                        <span className="font-medium text-white/90">
+                                          {h.holderIndex || i + 1}. {h.fullName}
                                         </span>
-                                      )}
-                                    </span>
-                                    <span className="text-white/40 font-mono text-[10px]">{h.phone}</span>
-                                  </div>
-                                );
-                              })}
+                                        {isPrimary && (
+                                          <span className="text-[9px] text-euphoria-gold uppercase font-bold px-1.5 py-0.5 rounded bg-euphoria-gold/10 border border-euphoria-gold/25">
+                                            Primary
+                                          </span>
+                                        )}
+                                        {/* Ticket ID display beside holder name */}
+                                        {h.ticketNumber ? (
+                                          <button
+                                            type="button"
+                                            onClick={() => handleCopyTicket(h.ticketNumber!)}
+                                            title="Click to copy Ticket ID"
+                                            className="inline-flex items-center gap-1 font-mono text-[10px] font-semibold text-euphoria-aqua bg-euphoria-aqua/10 hover:bg-euphoria-aqua/20 px-2 py-0.5 rounded border border-euphoria-aqua/25 tracking-wide transition-colors cursor-pointer group"
+                                          >
+                                            <Ticket className="size-3 text-euphoria-aqua shrink-0" />
+                                            <span>{h.ticketNumber}</span>
+                                            {copiedTicket === h.ticketNumber ? (
+                                              <Check className="size-3 text-emerald-400 shrink-0" />
+                                            ) : (
+                                              <Copy className="size-3 text-euphoria-aqua/60 group-hover:text-euphoria-aqua shrink-0" />
+                                            )}
+                                          </button>
+                                        ) : (
+                                          <span className="inline-flex items-center gap-1 font-mono text-[10px] text-white/40 bg-white/[0.03] px-2 py-0.5 rounded border border-white/[0.08]">
+                                            Ticket ID pending
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="flex items-center gap-3 text-white/40 font-mono text-[10px] shrink-0 self-end sm:self-center">
+                                        {h.phone && <span>{h.phone}</span>}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
                             </div>
                           </div>
                         )}

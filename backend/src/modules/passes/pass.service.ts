@@ -547,18 +547,21 @@ export class PassService {
     discountAmount?: number;
     originalPrice?: number;
     passId?: string;
+    ticketNumber?: string;
+    orderId?: string;
+    holderName?: string;
   }> {
     if (!rawPassId || typeof rawPassId !== "string" || !rawPassId.trim()) {
-      return { valid: false, message: "Please enter your Festival Pass ID." };
+      return { valid: false, message: "Please enter your Festival Pass Ticket ID." };
     }
 
-    const passId = rawPassId.trim().toUpperCase();
+    const couponCode = rawPassId.trim().toUpperCase();
 
-    // Verify format: EUPH-2026-PAS-XXXXXXXX
-    if (!passId.startsWith("EUPH-2026-PAS-")) {
+    // Verify format: must be either Ticket ID (EUPH-26-TKT-) or legacy Pass Order ID (EUPH-2026-PAS-)
+    if (!couponCode.startsWith("EUPH-26-TKT-") && !couponCode.startsWith("EUPH-2026-PAS-")) {
       return {
         valid: false,
-        message: "Invalid Festival Pass format. Expected format: EUPH-2026-PAS-XXXXXXXX",
+        message: "Invalid Festival Pass format. Expected Ticket ID (EUPH-26-TKT-XXXXXXXX) or Pass ID (EUPH-2026-PAS-XXXXXXXX).",
       };
     }
 
@@ -583,10 +586,98 @@ export class PassService {
       }
     }
 
-    // 2. Query PassPurchase with payment record
+    // PATH 1: Individual Ticket ID (Primary)
+    if (couponCode.startsWith("EUPH-26-TKT-")) {
+      const holder = await prisma.passHolder.findFirst({
+        where: { ticketNumber: couponCode },
+        include: {
+          passPurchase: {
+            include: { payment: true },
+          },
+        },
+      });
+
+      if (!holder) {
+        return {
+          valid: false,
+          message: "Invalid or inactive Festival Pass Ticket ID.",
+        };
+      }
+
+      if (!holder.isActive) {
+        return {
+          valid: false,
+          message: "This Festival Pass ticket is inactive or revoked.",
+        };
+      }
+
+      if (!holder.passPurchase) {
+        return {
+          valid: false,
+          message: "Invalid or inactive Festival Pass.",
+        };
+      }
+
+      const isPaid =
+        holder.passPurchase.status === RegistrationStatus.CONFIRMED &&
+        (holder.passPurchase.payment?.status === PaymentStatus.SUCCESS ||
+          holder.passPurchase.payment?.amount === 0);
+
+      if (!isPaid) {
+        return {
+          valid: false,
+          message: "Invalid or inactive Festival Pass.",
+        };
+      }
+
+      // Check if this specific ticket was already redeemed for Standup Comedy
+      const activeReg = await prisma.registration.findFirst({
+        where: {
+          appliedPassId: holder.ticketNumber!,
+          status: { in: [RegistrationStatus.CONFIRMED, RegistrationStatus.PENDING] },
+        },
+      });
+
+      if (activeReg) {
+        return {
+          valid: false,
+          message: "This Festival Pass ticket has already been used for Standup Comedy.",
+        };
+      }
+
+      // If single-pass order, also check if pass was previously marked used via Order ID
+      if (
+        holder.passPurchase.quantity === 1 &&
+        (holder.passPurchase.standupDiscountUsed || holder.passPurchase.standupRegistrationId)
+      ) {
+        return {
+          valid: false,
+          message: "This Festival Pass ticket has already been used for Standup Comedy.",
+        };
+      }
+
+      return {
+        valid: true,
+        passId: holder.ticketNumber!,
+        ticketNumber: holder.ticketNumber!,
+        orderId: holder.passPurchase.passNumber,
+        holderName: holder.fullName,
+        originalPrice: 199,
+        discountAmount: 150,
+        discountedPrice: 49,
+      };
+    }
+
+    // PATH 2: Legacy Order ID (Only supported for single-pass orders; bulk orders rejected)
     const passPurchase = await prisma.passPurchase.findUnique({
-      where: { passNumber: passId },
-      include: { payment: true },
+      where: { passNumber: couponCode },
+      include: {
+        payment: true,
+        holders: {
+          where: { isActive: true },
+          orderBy: { holderIndex: "asc" },
+        },
+      },
     });
 
     if (!passPurchase) {
@@ -596,7 +687,16 @@ export class PassService {
       };
     }
 
-    // 3. Status must be CONFIRMED and payment must be SUCCESS
+    // Reject bulk orders using shared Order ID
+    if (passPurchase.quantity > 1 || passPurchase.holders.length > 1) {
+      return {
+        valid: false,
+        message:
+          "This is a bulk order. Please enter your individual Ticket ID (e.g. EUPH-26-TKT-...) to claim your Standup Comedy discount.",
+      };
+    }
+
+    // Check status and payment for single-pass order
     const isPaid =
       passPurchase.status === RegistrationStatus.CONFIRMED &&
       (passPurchase.payment?.status === PaymentStatus.SUCCESS ||
@@ -609,7 +709,7 @@ export class PassService {
       };
     }
 
-    // 4. Check if coupon was already redeemed for Standup Comedy
+    // Check if single pass was already redeemed
     if (passPurchase.standupDiscountUsed || passPurchase.standupRegistrationId) {
       return {
         valid: false,
@@ -617,10 +717,12 @@ export class PassService {
       };
     }
 
-    // 5. Also check active registrations referencing this pass ID
+    const singleHolder = passPurchase.holders[0];
+    const checkIds = [passPurchase.passNumber, singleHolder?.ticketNumber].filter(Boolean) as string[];
+
     const activeReg = await prisma.registration.findFirst({
       where: {
-        appliedPassId: passId,
+        appliedPassId: { in: checkIds },
         status: { in: [RegistrationStatus.CONFIRMED, RegistrationStatus.PENDING] },
       },
     });
@@ -634,7 +736,10 @@ export class PassService {
 
     return {
       valid: true,
-      passId: passPurchase.passNumber,
+      passId: singleHolder?.ticketNumber || passPurchase.passNumber,
+      ticketNumber: singleHolder?.ticketNumber || undefined,
+      orderId: passPurchase.passNumber,
+      holderName: singleHolder?.fullName,
       originalPrice: 199,
       discountAmount: 150,
       discountedPrice: 49,
