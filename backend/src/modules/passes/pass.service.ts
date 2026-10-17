@@ -618,10 +618,19 @@ export class PassService {
         };
       }
 
+      const isComplimentary =
+        (holder.passPurchase.orderSource === "MANUAL" ||
+          holder.passPurchase.orderSource === "SPONSORED_BARTER") &&
+        (holder.passPurchase.finalAmount === null ||
+          Number(holder.passPurchase.finalAmount) === 0);
+
       const isPaid =
         holder.passPurchase.status === RegistrationStatus.CONFIRMED &&
-        (holder.passPurchase.payment?.status === PaymentStatus.SUCCESS ||
-          holder.passPurchase.payment?.amount === 0);
+        (isComplimentary ||
+          holder.passPurchase.payment?.status === PaymentStatus.SUCCESS ||
+          (holder.passPurchase.payment !== null &&
+            holder.passPurchase.payment !== undefined &&
+            holder.passPurchase.payment.amount === 0));
 
       if (!isPaid) {
         return {
@@ -697,10 +706,19 @@ export class PassService {
     }
 
     // Check status and payment for single-pass order
+    const isComplimentary =
+      (passPurchase.orderSource === "MANUAL" ||
+        passPurchase.orderSource === "SPONSORED_BARTER") &&
+      (passPurchase.finalAmount === null ||
+        Number(passPurchase.finalAmount) === 0);
+
     const isPaid =
       passPurchase.status === RegistrationStatus.CONFIRMED &&
-      (passPurchase.payment?.status === PaymentStatus.SUCCESS ||
-        passPurchase.payment?.amount === 0);
+      (isComplimentary ||
+        passPurchase.payment?.status === PaymentStatus.SUCCESS ||
+        (passPurchase.payment !== null &&
+          passPurchase.payment !== undefined &&
+          passPurchase.payment.amount === 0));
 
     if (!isPaid) {
       return {

@@ -416,11 +416,13 @@ export class RegistrationService {
               passNumber: string;
               status: string;
               quantity: number;
+              orderSource: string | null;
+              finalAmount: any;
               standupDiscountUsed: boolean;
               standupRegistrationId: string | null;
             }>
           >`
-            SELECT id, "passNumber", status, quantity, "standupDiscountUsed", "standupRegistrationId"
+            SELECT id, "passNumber", status, quantity, "orderSource", "finalAmount", "standupDiscountUsed", "standupRegistrationId"
             FROM "PassPurchase"
             WHERE id = ${holderRow.passPurchaseId}
             FOR UPDATE
@@ -436,13 +438,21 @@ export class RegistrationService {
             throw new HttpError("Invalid or inactive Festival Pass.", 400);
           }
 
-          // Verify pass payment status
-          const passPayment = await tx.payment.findFirst({
-            where: { passPurchaseId: purchaseRow.id },
-          });
+          // Verify pass payment status: complimentary passes do not require a Payment row
+          const isComplimentary =
+            (purchaseRow.orderSource === "MANUAL" ||
+              purchaseRow.orderSource === "SPONSORED_BARTER") &&
+            (purchaseRow.finalAmount === null ||
+              Number(purchaseRow.finalAmount) === 0);
 
-          if (!passPayment || (passPayment.status !== PaymentStatus.SUCCESS && passPayment.amount > 0)) {
-            throw new HttpError("Invalid or inactive Festival Pass.", 400);
+          if (!isComplimentary) {
+            const passPayment = await tx.payment.findFirst({
+              where: { passPurchaseId: purchaseRow.id },
+            });
+
+            if (!passPayment || (passPayment.status !== PaymentStatus.SUCCESS && passPayment.amount > 0)) {
+              throw new HttpError("Invalid or inactive Festival Pass.", 400);
+            }
           }
 
           // Prevent duplicate usage of this specific ticket
@@ -479,11 +489,13 @@ export class RegistrationService {
               passNumber: string;
               status: string;
               quantity: number;
+              orderSource: string | null;
+              finalAmount: any;
               standupDiscountUsed: boolean;
               standupRegistrationId: string | null;
             }>
           >`
-            SELECT id, "passNumber", status, quantity, "standupDiscountUsed", "standupRegistrationId"
+            SELECT id, "passNumber", status, quantity, "orderSource", "finalAmount", "standupDiscountUsed", "standupRegistrationId"
             FROM "PassPurchase"
             WHERE UPPER("passNumber") = ${enteredPassId}
             FOR UPDATE
@@ -511,13 +523,21 @@ export class RegistrationService {
             throw new HttpError("This Festival Pass has already been used for Standup Comedy.", 400);
           }
 
-          // Verify pass payment status
-          const passPayment = await tx.payment.findFirst({
-            where: { passPurchaseId: passRow.id },
-          });
+          // Verify pass payment status: complimentary passes do not require a Payment row
+          const isComplimentary =
+            (passRow.orderSource === "MANUAL" ||
+              passRow.orderSource === "SPONSORED_BARTER") &&
+            (passRow.finalAmount === null ||
+              Number(passRow.finalAmount) === 0);
 
-          if (!passPayment || (passPayment.status !== PaymentStatus.SUCCESS && passPayment.amount > 0)) {
-            throw new HttpError("Invalid or inactive Festival Pass.", 400);
+          if (!isComplimentary) {
+            const passPayment = await tx.payment.findFirst({
+              where: { passPurchaseId: passRow.id },
+            });
+
+            if (!passPayment || (passPayment.status !== PaymentStatus.SUCCESS && passPayment.amount > 0)) {
+              throw new HttpError("Invalid or inactive Festival Pass.", 400);
+            }
           }
 
           const singleHolder = await tx.passHolder.findFirst({
