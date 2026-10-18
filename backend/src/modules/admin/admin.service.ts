@@ -3,7 +3,7 @@ import {
   Role,
   RegistrationStatus,
   PaymentStatus,
-  type Prisma,
+  Prisma,
   type Event,
   type Pass,
 } from "../../../generated/prisma/client";
@@ -28,7 +28,12 @@ import type {
   PaginatedResult,
   RegistrationDetail,
   PassPurchaseDetail,
+  ApplyPassDiscountInput,
+  PassDiscountResult,
+  BulkDiscountRuleConfig,
+  UpdateBulkDiscountRuleInput,
 } from "../../types";
+
 
 export class AdminService {
   /**
@@ -837,6 +842,159 @@ export class AdminService {
     }
 
     return this.getPassPurchaseById(id, currentUser);
+  }
+
+  /**
+   * Helper to determine whether an order has had any genuine payment attempt initiated.
+   * An order has zero attempts if and only if it still possesses the initial reservation placeholder.
+   */
+  public static hasGenuinePaymentAttempt(payment: any): boolean {
+    if (!payment) return false;
+
+    const txnid = payment.transactionId || "";
+    // 1. Transaction ID check: A genuine attempt replaces the TXN_INIT_ placeholder
+    if (txnid && !txnid.startsWith("TXN_INIT_")) {
+      return true;
+    }
+
+    // 2. Gateway reference check: Any gateway identifier indicates gateway interaction
+    if (payment.gatewayReference !== null && payment.gatewayReference !== undefined && payment.gatewayReference !== "") {
+      return true;
+    }
+
+    // 3. Status check: Any resolved non-PENDING status indicates an attempt was completed/failed
+    if (payment.status !== PaymentStatus.PENDING) {
+      return true;
+    }
+
+    // 4. Paid timestamp check
+    if (payment.paidAt !== null && payment.paidAt !== undefined) {
+      return true;
+    }
+
+    // 5. Gateway response inspection: Checks for currentAttempt or historical attempt records
+    if (payment.gatewayResponse && typeof payment.gatewayResponse === "object") {
+      const gw = payment.gatewayResponse;
+      if (gw.currentAttempt !== null && gw.currentAttempt !== undefined) {
+        return true;
+      }
+      if (Array.isArray(gw.history) && gw.history.length > 0) {
+        return true;
+      }
+      if (gw.txnid && typeof gw.txnid === "string" && !gw.txnid.startsWith("TXN_INIT_")) {
+        return true;
+      }
+      if (gw.easepayid) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
+  /**
+   * Retrieves the active festival pass bulk discount rule (Admin-only).
+   */
+  public static async getBulkDiscountRule(
+    currentUser: JwtUserPayload
+  ): Promise<BulkDiscountRuleConfig> {
+    if (currentUser.role !== Role.ADMIN) {
+      throw new HttpError("Access denied. Admin privileges required.", 403);
+    }
+
+    const rule = await prisma.passBulkDiscountRule.findUnique({
+      where: { id: "active_bulk_discount" },
+    });
+
+    if (!rule) {
+      return {
+        id: "active_bulk_discount",
+        isEnabled: false,
+        minQuantity: 10,
+        discountPercentage: 0,
+        updatedBy: null,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      };
+    }
+
+    return {
+      id: rule.id,
+      isEnabled: rule.isEnabled,
+      minQuantity: rule.minQuantity,
+      discountPercentage: Number(rule.discountPercentage),
+      updatedBy: rule.updatedBy,
+      createdAt: rule.createdAt,
+      updatedAt: rule.updatedAt,
+    };
+  }
+
+  /**
+   * Updates or activates the festival pass bulk discount rule (Admin-only).
+   * Validates:
+   * 1. Admin privileges required.
+   * 2. isEnabled must be boolean.
+   * 3. minQuantity must be integer between 2 and 10.
+   * 4. discountPercentage must be greater than 0% and at most 90% (if isEnabled is true).
+   */
+  public static async updateBulkDiscountRule(
+    input: UpdateBulkDiscountRuleInput,
+    currentUser: JwtUserPayload
+  ): Promise<BulkDiscountRuleConfig> {
+    if (currentUser.role !== Role.ADMIN) {
+      throw new HttpError("Access denied. Admin privileges required.", 403);
+    }
+
+    if (typeof input.isEnabled !== "boolean") {
+      throw new HttpError("isEnabled must be a boolean.", 400);
+    }
+
+    const minQty = input.minQuantity !== undefined ? Number(input.minQuantity) : 10;
+    if (isNaN(minQty) || !Number.isInteger(minQty) || minQty < 2 || minQty > 10) {
+      throw new HttpError("Minimum quantity must be an integer between 2 and 10.", 400);
+    }
+
+    const discountPct = input.discountPercentage !== undefined ? Number(input.discountPercentage) : 0;
+    if (isNaN(discountPct) || !isFinite(discountPct)) {
+      throw new HttpError("Discount percentage must be a valid number.", 400);
+    }
+
+    if (input.isEnabled) {
+      if (discountPct <= 0 || discountPct > 90) {
+        throw new HttpError("Discount percentage must be greater than 0% and at most 90%.", 400);
+      }
+    } else {
+      if (discountPct < 0 || discountPct > 90) {
+        throw new HttpError("Discount percentage must be between 0% and 90%.", 400);
+      }
+    }
+
+    const updated = await prisma.passBulkDiscountRule.upsert({
+      where: { id: "active_bulk_discount" },
+      update: {
+        isEnabled: input.isEnabled,
+        minQuantity: minQty,
+        discountPercentage: new Prisma.Decimal(discountPct),
+        updatedBy: currentUser.email || currentUser.id || "ADMIN",
+      },
+      create: {
+        id: "active_bulk_discount",
+        isEnabled: input.isEnabled,
+        minQuantity: minQty,
+        discountPercentage: new Prisma.Decimal(discountPct),
+        updatedBy: currentUser.email || currentUser.id || "ADMIN",
+      },
+    });
+
+    return {
+      id: updated.id,
+      isEnabled: updated.isEnabled,
+      minQuantity: updated.minQuantity,
+      discountPercentage: Number(updated.discountPercentage),
+      updatedBy: updated.updatedBy,
+      createdAt: updated.createdAt,
+      updatedAt: updated.updatedAt,
+    };
   }
 
   /**

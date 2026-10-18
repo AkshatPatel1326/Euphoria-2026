@@ -18,9 +18,11 @@ import {
   ChevronDown,
   Users,
   Award,
+  Sparkles,
+  Percent,
 } from "lucide-react";
 import { useNavigate } from "react-router";
-import { apiPost, formatOtpRateLimitMessage } from "@/lib/api";
+import { apiGet, apiPost, formatOtpRateLimitMessage } from "@/lib/api";
 import { EuphoriaOtpInput } from "@/features/registrations/components/EuphoriaOtpInput";
 import {
   SAGE_INSTITUTES,
@@ -39,6 +41,12 @@ interface PassHolderInput {
   fullName: string;
   email: string;
   phone: string;
+}
+
+interface BulkDiscountRule {
+  isEnabled: boolean;
+  minQuantity: number;
+  discountPercentage: number;
 }
 
 export function PassPurchaseModal({
@@ -83,8 +91,24 @@ export function PassPurchaseModal({
     amount: number;
   } | null>(null);
 
+  const [bulkRule, setBulkRule] = useState<BulkDiscountRule | null>(null);
+
   const unitPrice = pass.price || 0;
-  const totalAmount = unitPrice * quantity;
+  const originalSubtotal = unitPrice * quantity;
+
+  const isBulkEligible = Boolean(
+    bulkRule &&
+    bulkRule.isEnabled &&
+    bulkRule.discountPercentage > 0 &&
+    quantity >= bulkRule.minQuantity
+  );
+
+  const discountPercentage = isBulkEligible ? bulkRule!.discountPercentage : 0;
+  const discountAmount = isBulkEligible
+    ? Math.round(originalSubtotal * (discountPercentage / 100))
+    : 0;
+  const finalPayableAmount = originalSubtotal - discountAmount;
+  const totalAmount = finalPayableAmount;
 
   // Resend countdown timer
   useEffect(() => {
@@ -112,6 +136,17 @@ export function PassPurchaseModal({
       setReferenceName("");
       setQuantity(1);
       setHolders([]);
+
+      // Fetch active bulk discount rule for public display
+      apiGet<{ status: string; data: { discountRule: BulkDiscountRule } }>("/passes/bulk-discount")
+        .then((res) => {
+          if (res.data?.discountRule) {
+            setBulkRule(res.data.discountRule);
+          }
+        })
+        .catch((err) => {
+          console.warn("Could not fetch bulk discount rule:", err);
+        });
     }
   }, [isOpen]);
 
@@ -303,6 +338,9 @@ export function PassPurchaseModal({
             passNumber: string;
             quantity: number;
             status: string;
+            finalAmount?: number | null;
+            subtotal?: number | null;
+            discountAmount?: number | null;
           };
           paymentToken?: string;
         };
@@ -362,7 +400,10 @@ export function PassPurchaseModal({
       setConfirmedPass({
         passNumber: purchase.passNumber,
         quantity: purchase.quantity,
-        amount: totalAmount,
+        amount:
+          purchase.finalAmount !== null && purchase.finalAmount !== undefined
+            ? Number(purchase.finalAmount)
+            : totalAmount,
       });
       setStep("success");
     } catch (err) {
@@ -438,40 +479,69 @@ export function PassPurchaseModal({
                 )}
 
                 {/* Quantity & Total Calculation - Placed prominently at top */}
-                <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.06] flex items-center justify-between">
-                  <div>
-                    <span className="text-[10px] font-semibold tracking-wider uppercase text-white/40 block">
-                      Number of Passes
-                    </span>
-                    <div className="flex items-center gap-3 mt-1.5">
-                      <button
-                        type="button"
-                        disabled={quantity <= 1}
-                        onClick={() => handleQuantityChange(quantity - 1)}
-                        className="size-7 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-white flex items-center justify-center font-bold text-sm disabled:opacity-30 disabled:cursor-not-allowed transition-all"
-                      >
-                        -
-                      </button>
-                      <span className="text-sm font-bold text-white font-mono">{quantity}</span>
-                      <button
-                        type="button"
-                        disabled={quantity >= 10}
-                        onClick={() => handleQuantityChange(quantity + 1)}
-                        className="size-7 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-white flex items-center justify-center font-bold text-sm disabled:opacity-30 disabled:cursor-not-allowed transition-all"
-                      >
-                        +
-                      </button>
+                <div className="p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.06] space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <span className="text-[10px] font-semibold tracking-wider uppercase text-white/40 block">
+                        Number of Passes
+                      </span>
+                      <div className="flex items-center gap-3 mt-1.5">
+                        <button
+                          type="button"
+                          disabled={quantity <= 1}
+                          onClick={() => handleQuantityChange(quantity - 1)}
+                          className="size-7 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-white flex items-center justify-center font-bold text-sm disabled:opacity-30 disabled:cursor-not-allowed transition-all"
+                        >
+                          -
+                        </button>
+                        <span className="text-sm font-bold text-white font-mono">{quantity}</span>
+                        <button
+                          type="button"
+                          disabled={quantity >= 10}
+                          onClick={() => handleQuantityChange(quantity + 1)}
+                          className="size-7 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] text-white flex items-center justify-center font-bold text-sm disabled:opacity-30 disabled:cursor-not-allowed transition-all"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="text-right">
+                      <span className="text-[10px] font-semibold tracking-wider uppercase text-white/40 block">
+                        {isBulkEligible ? "Discounted Total" : "Total Payable"}
+                      </span>
+                      <div className="flex items-baseline justify-end gap-2">
+                        {isBulkEligible && (
+                          <span className="text-xs text-white/40 line-through font-mono">
+                            ₹{originalSubtotal.toLocaleString("en-IN")}
+                          </span>
+                        )}
+                        <span className="text-xl font-extrabold text-euphoria-gold font-mono">
+                          {unitPrice > 0 ? `₹${finalPayableAmount.toLocaleString("en-IN")}` : "FREE"}
+                        </span>
+                      </div>
                     </div>
                   </div>
 
-                  <div className="text-right">
-                    <span className="text-[10px] font-semibold tracking-wider uppercase text-white/40 block">
-                      Total Payable
-                    </span>
-                    <span className="text-xl font-extrabold text-euphoria-gold">
-                      {unitPrice > 0 ? `₹${totalAmount.toLocaleString("en-IN")}` : "FREE"}
-                    </span>
-                  </div>
+                  {/* Bulk discount dynamic callout badge */}
+                  {isBulkEligible ? (
+                    <div className="p-2 rounded-lg bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-between text-xs text-emerald-300">
+                      <span className="flex items-center gap-1.5 font-medium">
+                        <Sparkles className="size-3.5 text-emerald-400 shrink-0" />
+                        <span>Bulk Discount Applied ({discountPercentage}% OFF)</span>
+                      </span>
+                      <span className="font-bold font-mono text-emerald-400">
+                        -₹{discountAmount.toLocaleString("en-IN")}
+                      </span>
+                    </div>
+                  ) : bulkRule && bulkRule.isEnabled && quantity < bulkRule.minQuantity ? (
+                    <div className="text-[11px] text-amber-300/80 bg-amber-500/[0.07] border border-amber-500/20 px-2.5 py-1.5 rounded-lg flex items-center gap-1.5">
+                      <Percent className="size-3 text-amber-400 shrink-0" />
+                      <span>
+                        Select <strong>{bulkRule.minQuantity - quantity}</strong> more pass{bulkRule.minQuantity - quantity > 1 ? "es" : ""} to unlock <strong>{bulkRule.discountPercentage}%</strong> bulk discount!
+                      </span>
+                    </div>
+                  ) : null}
                 </div>
 
                 {/* Section Header: Buyer / Purchaser */}
@@ -1093,9 +1163,27 @@ export function PassPurchaseModal({
                   />
                 </div>
 
-                <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] flex items-center justify-between text-xs">
-                  <span className="text-white/50">{quantity}x {pass.name}</span>
-                  <span className="font-bold text-euphoria-gold">₹{totalAmount}</span>
+                <div className="p-3 rounded-xl bg-white/[0.02] border border-white/[0.05] space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between">
+                    <span className="text-white/50">{quantity}x {pass.name}</span>
+                    <span className={`font-mono ${isBulkEligible ? "text-white/40 line-through text-[11px]" : "font-bold text-euphoria-gold"}`}>
+                      ₹{originalSubtotal.toLocaleString("en-IN")}
+                    </span>
+                  </div>
+                  {isBulkEligible && (
+                    <>
+                      <div className="flex items-center justify-between text-emerald-400">
+                        <span>Bulk Discount ({discountPercentage}% OFF)</span>
+                        <span className="font-mono font-semibold">-₹{discountAmount.toLocaleString("en-IN")}</span>
+                      </div>
+                      <div className="pt-1 border-t border-white/[0.06] flex items-center justify-between">
+                        <span className="font-semibold text-white">Net Total</span>
+                        <span className="font-bold text-euphoria-gold text-sm font-mono">
+                          ₹{finalPayableAmount.toLocaleString("en-IN")}
+                        </span>
+                      </div>
+                    </>
+                  )}
                 </div>
 
                 <button

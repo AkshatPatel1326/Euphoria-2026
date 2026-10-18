@@ -4,11 +4,19 @@ import {
   getPassBySlugHandler,
   purchasePassHandler,
   validatePassCouponHandler,
+  getBulkDiscountRulePublicHandler,
 } from "./pass.controller";
 import { simulatePassPaymentHandler } from "../payments/payment-simulation.controller";
 import { optionalAuth } from "../../middleware/authMiddleware";
 
 const router = Router();
+
+/**
+ * @route   GET /api/passes/bulk-discount
+ * @desc    Get active festival pass bulk discount configuration for public display
+ * @access  Public
+ */
+router.get("/bulk-discount", getBulkDiscountRulePublicHandler);
 
 /**
  * @route   POST /api/passes/validate-coupon

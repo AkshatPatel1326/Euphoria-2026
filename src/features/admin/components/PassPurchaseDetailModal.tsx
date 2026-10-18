@@ -25,6 +25,7 @@ import {
   BookOpen,
   Users,
   AlertTriangle,
+  Percent,
 } from "lucide-react";
 import { PaymentHistoryCard } from "./PaymentHistoryCard";
 import { PassHoldersQrSection } from "./PassHoldersQrSection";
@@ -38,6 +39,7 @@ interface PassPurchaseDetailModalProps {
   isAdmin: boolean;
   onUpdateStatus?: (id: string, status: RegistrationStatus) => void;
   onDelete?: (purchase: AdminPassPurchase) => void;
+  onApplyDiscount?: (purchase: AdminPassPurchase) => void;
 }
 
 export function PassPurchaseDetailModal({
@@ -47,7 +49,9 @@ export function PassPurchaseDetailModal({
   isAdmin,
   onUpdateStatus,
   onDelete,
+  onApplyDiscount,
 }: PassPurchaseDetailModalProps) {
+
   if (!purchase) return null;
 
   const parsedPayment = parsePaymentHistory(purchase.payment, purchase.createdAt);
@@ -335,6 +339,46 @@ export function PassPurchaseDetailModal({
               </div>
             )}
 
+            {/* Discount Applied Notice */}
+            {purchase.discountAmount != null && Number(purchase.discountAmount) > 0 && (
+              <div className="mb-3 rounded-xl border border-purple-500/30 bg-purple-500/10 p-3 text-xs text-purple-200 flex items-start gap-2.5">
+                <Percent className="size-4 text-purple-400 shrink-0 mt-0.5" />
+                <div>
+                  <span className="font-semibold text-white">Admin Bulk Discount Applied:</span>{" "}
+                  {purchase.discountCode ? `${purchase.discountCode}% discount` : "Discount"}{" "}
+                  (-₹{Number(purchase.discountAmount).toLocaleString("en-IN")}) applied to this 10-pass order.
+                </div>
+              </div>
+            )}
+
+            {/* Discount Available Offer Banner */}
+            {isAdmin &&
+              onApplyDiscount &&
+              purchase.status === "PENDING" &&
+              purchase.quantity === 10 &&
+              !purchase.discountCode &&
+              (!purchase.discountAmount || Number(purchase.discountAmount) === 0) &&
+              purchase.orderSource !== "SPONSORED_BARTER" &&
+              purchase.orderSource !== "MANUAL" && (
+                <div className="mb-3 rounded-xl border border-purple-500/30 bg-purple-500/10 p-3 text-xs text-purple-200 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+                  <div className="flex items-start gap-2.5">
+                    <Percent className="size-4 text-purple-400 shrink-0 mt-0.5" />
+                    <div>
+                      <span className="font-semibold text-white">10-Pass Bulk Discount Available:</span>{" "}
+                      This pending order qualifies for an Admin percentage discount (1% - 90%).
+                    </div>
+                  </div>
+                  <Button
+                    size="sm"
+                    type="button"
+                    onClick={() => onApplyDiscount(purchase)}
+                    className="bg-purple-600 hover:bg-purple-500 text-white font-semibold text-xs h-8 shrink-0 gap-1.5 shadow-md shadow-purple-900/30 cursor-pointer"
+                  >
+                    <Percent className="size-3" /> Apply Discount
+                  </Button>
+                </div>
+              )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm bg-white/[0.03] p-3.5 rounded-xl border border-white/[0.06]">
               <div>
                 <span className="text-xs text-white/50 block">Payable / Agreed Total</span>
@@ -374,9 +418,11 @@ export function PassPurchaseDetailModal({
                   <span className="text-xs text-white/50 block">Discount</span>
                   <span className="text-sm font-semibold text-rose-400">
                     -₹{Number(purchase.discountAmount).toLocaleString("en-IN")}
+                    {purchase.discountCode ? ` (${purchase.discountCode}%)` : ""}
                   </span>
                 </div>
               )}
+
               <div>
                 <span className="text-xs text-white/50 block">Last Payment Attempt</span>
                 <span className="text-xs text-white font-medium block">
@@ -473,6 +519,7 @@ export function PassPurchaseDetailModal({
                 )}
               </div>
             )}
+
 
             {isAdmin && onDelete && (
               <Button

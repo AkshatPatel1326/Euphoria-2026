@@ -740,3 +740,17 @@ model Announcement {
   @@index([isPinned])
   @@index([createdAt])
 }
+
+// ─────────────────────────────────────────────────────────────
+// FESTIVAL PASS AUTOMATIC BULK DISCOUNT RULE
+// ─────────────────────────────────────────────────────────────
+
+model PassBulkDiscountRule {
+  id                 String   @id @default("active_bulk_discount")
+  isEnabled          Boolean  @default(false)
+  minQuantity        Int      @default(10)
+  discountPercentage Decimal  @db.Decimal(5, 2) @default(0)
+  updatedBy          String?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+}

@@ -370,3 +370,43 @@ export interface PaginatedResult<T> {
   };
 }
 
+export interface ApplyPassDiscountInput {
+  discountPercent: number;
+}
+
+export interface PassDiscountFinancialSummary {
+  quantity: number;
+  originalUnitPrice: number;
+  originalSubtotal: number;
+  discountPercent: number;
+  discountAmount: number;
+  finalPayableAmount: number;
+  currency: string;
+}
+
+export interface PassDiscountResult {
+  passPurchase: PassPurchaseDetail;
+  financialSummary: PassDiscountFinancialSummary;
+}
+
+export interface BulkDiscountRuleConfig {
+  id: string;
+  isEnabled: boolean;
+  minQuantity: number;
+  discountPercentage: number;
+  updatedBy?: string | null;
+  createdAt: Date | string;
+  updatedAt: Date | string;
+}
+
+export interface UpdateBulkDiscountRuleInput {
+  isEnabled: boolean;
+  minQuantity?: number;
+  discountPercentage?: number;
+}
+
+export interface PublicBulkDiscountRule {
+  isEnabled: boolean;
+  minQuantity: number;
+  discountPercentage: number;
+}

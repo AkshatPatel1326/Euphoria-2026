@@ -8,6 +8,8 @@ import {
   exportPassPurchasesHandler,
   getPassPurchaseByIdHandler,
   updatePassPurchaseStatusHandler,
+  getBulkDiscountRuleHandler,
+  updateBulkDiscountRuleHandler,
   deletePassPurchaseHandler,
   updateEventPriceHandler,
   updatePassPriceHandler,
@@ -173,6 +175,29 @@ router.delete(
   requireRole(Role.ADMIN),
   deletePassPurchaseHandler
 );
+
+/**
+ * @route   GET /api/admin/passes/discount-rule
+ * @desc    Get active festival pass bulk discount configuration
+ * @access  Admin ONLY
+ */
+router.get(
+  "/passes/discount-rule",
+  requireRole(Role.ADMIN),
+  getBulkDiscountRuleHandler
+);
+
+/**
+ * @route   PUT /api/admin/passes/discount-rule
+ * @desc    Update or activate festival pass bulk discount configuration
+ * @access  Admin ONLY
+ */
+router.put(
+  "/passes/discount-rule",
+  requireRole(Role.ADMIN),
+  updateBulkDiscountRuleHandler
+);
+
 
 /**
  * @route   GET /api/admin/pass-holders

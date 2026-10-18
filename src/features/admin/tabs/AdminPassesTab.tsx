@@ -78,7 +78,9 @@ import {
   X,
   Users,
   AlertCircle,
+  Percent,
 } from "lucide-react";
+
 import { AdminPassHoldersTab } from "./AdminPassHoldersTab";
 
 interface AdminPassesTabProps {
@@ -250,6 +252,7 @@ export function AdminPassesTab({
   // Detail Modal & Action Dialog State
   const [activePurchase, setActivePurchase] = useState<AdminPassPurchase | null>(null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
+
 
   // Confirm Dialog State
   const [confirmAction, setConfirmAction] = useState<{
@@ -585,6 +588,11 @@ export function AdminPassesTab({
         <span className="font-bold text-emerald-400 text-sm">
           ₹{typeof finance.amount === "number" ? finance.amount.toLocaleString("en-IN") : finance.amount}
         </span>
+        {purchase.discountAmount != null && Number(purchase.discountAmount) > 0 && (
+          <span className="text-[10px] text-purple-300 font-medium tracking-tight">
+            {purchase.discountCode ? `${purchase.discountCode}% off` : "Discounted"}
+          </span>
+        )}
         {finance.pricingPhaseName && (
           <span className="text-[10px] text-white/50 truncate max-w-[100px]">
             {finance.pricingPhaseName}
@@ -592,6 +600,7 @@ export function AdminPassesTab({
         )}
       </div>
     );
+
   };
 
   return (
@@ -1156,6 +1165,7 @@ export function AdminPassesTab({
                                   <Eye className="size-3.5 mr-2" /> View Details
                                 </DropdownMenuItem>
                                 <DropdownMenuSeparator className="bg-white/[0.08]" />
+
                                 {purchase.status !== "CONFIRMED" && (
                                   <DropdownMenuItem
                                     onClick={() => handleUpdateStatus(purchase.id, "CONFIRMED")}
@@ -1254,6 +1264,7 @@ export function AdminPassesTab({
         onUpdateStatus={handleUpdateStatus}
         onDelete={handleDeletePassPurchase}
       />
+
 
       {/* Confirmation Dialog */}
       <AdminConfirmDialog

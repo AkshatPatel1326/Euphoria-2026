@@ -104,10 +104,13 @@ export default function Dashboard() {
     } else if (tabParam === "manual-pass" || tabParam === "manual") {
       setActiveTab("pass-management");
       setPassManagementSubTab("manual");
+    } else if (tabParam === "bulk-discounts" || tabParam === "bulk-discount") {
+      setActiveTab("pass-management");
+      setPassManagementSubTab("bulk-discounts");
     } else if (tabParam === "pass-management") {
       setActiveTab("pass-management");
-      if (subTabParam === "sponsored" || subTabParam === "manual" || subTabParam === "qr-delivery") {
-        setPassManagementSubTab(subTabParam);
+      if (subTabParam === "sponsored" || subTabParam === "manual" || subTabParam === "qr-delivery" || subTabParam === "bulk-discounts") {
+        setPassManagementSubTab(subTabParam as PassManagementSubTab);
       }
     } else if (tabParam) {
       setActiveTab(tabParam);

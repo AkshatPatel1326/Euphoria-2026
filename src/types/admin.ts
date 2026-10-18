@@ -331,3 +331,25 @@ export interface AdminSponsor {
   updatedAt?: string;
 }
 
+export interface ApplyPassDiscountInput {
+  discountPercent: number;
+}
+
+export interface PassDiscountFinancialSummary {
+  quantity: number;
+  originalUnitPrice: number;
+  originalSubtotal: number;
+  discountPercent: number;
+  discountAmount: number;
+  finalPayableAmount: number;
+  currency: string;
+}
+
+export interface PassDiscountApiResponse {
+  status: string;
+  message: string;
+  data: {
+    passPurchase: AdminPassPurchase;
+    financialSummary: PassDiscountFinancialSummary;
+  };
+}

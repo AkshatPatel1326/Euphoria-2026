@@ -14,7 +14,11 @@ import { normalizeParticipantCategory, normalizePaymentMethod } from "../registr
 import { emailService } from "../verification/email.service";
 import { PassQrService } from "./pass-qr.service";
 import { PassQrEmailService } from "./pass-qr-email.service";
-import type { CreatePassPurchaseInput, PassPurchaseDetail } from "../../types";
+import type {
+  CreatePassPurchaseInput,
+  PassPurchaseDetail,
+  PublicBulkDiscountRule,
+} from "../../types";
 import crypto from "crypto";
 import {
   isValidSageInstitute,
@@ -71,6 +75,29 @@ export class PassService {
     }
 
     return pass;
+  }
+
+  /**
+   * Retrieves the active festival pass bulk discount configuration for public display.
+   */
+  public static async getActiveBulkDiscountRule(): Promise<PublicBulkDiscountRule> {
+    const rule = await prisma.passBulkDiscountRule.findUnique({
+      where: { id: "active_bulk_discount" },
+    });
+
+    if (!rule || !rule.isEnabled) {
+      return {
+        isEnabled: false,
+        minQuantity: rule?.minQuantity ?? 10,
+        discountPercentage: rule ? Number(rule.discountPercentage) : 0,
+      };
+    }
+
+    return {
+      isEnabled: true,
+      minQuantity: rule.minQuantity,
+      discountPercentage: Number(rule.discountPercentage),
+    };
   }
 
   /**
@@ -386,7 +413,32 @@ export class PassService {
       }
 
       const subtotalDecimal = unitPriceDecimal.mul(quantity);
-      const discountAmountDecimal = new Prisma.Decimal(0);
+
+      // Evaluate active bulk discount rule atomically within order transaction
+      const activeBulkRule = await tx.passBulkDiscountRule.findUnique({
+        where: { id: "active_bulk_discount" },
+      });
+
+      let discountAmountDecimal = new Prisma.Decimal(0);
+      let discountType: string | null = null;
+      let discountCode: string | null = null;
+
+      if (
+        activeBulkRule &&
+        activeBulkRule.isEnabled &&
+        quantity >= activeBulkRule.minQuantity
+      ) {
+        const discountPct = Number(activeBulkRule.discountPercentage);
+        if (discountPct > 0 && discountPct <= 90) {
+          discountAmountDecimal = subtotalDecimal
+            .mul(activeBulkRule.discountPercentage)
+            .div(100)
+            .toDecimalPlaces(2, Prisma.Decimal.ROUND_HALF_UP);
+          discountType = "AUTOMATIC_BULK";
+          discountCode = `BULK_${discountPct}PCT`;
+        }
+      }
+
       const finalAmountDecimal = subtotalDecimal.sub(discountAmountDecimal);
       const isFree = finalAmountDecimal.lte(0);
       const totalAmount = finalAmountDecimal.toNumber();
@@ -422,6 +474,8 @@ export class PassService {
           unitPrice: unitPriceDecimal,
           subtotal: subtotalDecimal,
           discountAmount: discountAmountDecimal,
+          discountType,
+          discountCode,
           finalAmount: finalAmountDecimal,
           currency: "INR",
           pricingPhaseId,

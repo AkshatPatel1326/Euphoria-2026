@@ -120,3 +120,23 @@ export const validatePassCouponHandler = async (
   }
 };
 
+/**
+ * Controller retrieving active bulk discount rule for public display
+ * GET /api/passes/bulk-discount
+ */
+export const getBulkDiscountRulePublicHandler = async (
+  _req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const discountRule = await PassService.getActiveBulkDiscountRule();
+
+    res.status(200).json({
+      status: "success",
+      data: { discountRule },
+    });
+  } catch (error) {
+    next(error);
+  }
+};

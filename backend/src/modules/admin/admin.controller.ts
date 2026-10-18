@@ -299,6 +299,69 @@ export const updatePassPurchaseStatusHandler = async (
 };
 
 /**
+ * Controller retrieving the active festival pass bulk discount rule (Admin-only)
+ * GET /api/admin/passes/discount-rule
+ */
+export const getBulkDiscountRuleHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      throw new HttpError("Authentication required.", 401);
+    }
+
+    const rule = await AdminService.getBulkDiscountRule(req.user);
+
+    res.status(200).json({
+      status: "success",
+      data: { rule },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * Controller updating or activating the festival pass bulk discount rule (Admin-only)
+ * PUT /api/admin/passes/discount-rule
+ */
+export const updateBulkDiscountRuleHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      throw new HttpError("Authentication required.", 401);
+    }
+
+    const { isEnabled, minQuantity, discountPercentage } = req.body;
+
+    const rule = await AdminService.updateBulkDiscountRule(
+      {
+        isEnabled,
+        minQuantity,
+        discountPercentage,
+      },
+      req.user
+    );
+
+    res.status(200).json({
+      status: "success",
+      message: rule.isEnabled
+        ? `Bulk discount rule saved: ${rule.discountPercentage}% off for ${rule.minQuantity}+ passes.`
+        : "Bulk discount rule saved (disabled).",
+      data: { rule },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+
+/**
  * Controller permanently deleting a pass purchase (Admin-only, guarded)
  * DELETE /api/admin/pass-purchases/:id
  */
