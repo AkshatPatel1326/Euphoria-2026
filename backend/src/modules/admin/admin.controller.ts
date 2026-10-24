@@ -690,13 +690,13 @@ export const scanPassEntryHandler = async (
       throw new HttpError("Authentication required.", 401);
     }
 
-    const { tokenOrTicket, day, gate, simulatedDate } = req.body || {};
+    const { tokenOrTicket, gate } = req.body || {};
 
+    // Client-supplied day and simulatedDate are explicitly ignored.
+    // Server-side Asia/Kolkata calendar date is authoritative for all scanner entries.
     const result = await PassEntryService.validateAndRecordEntry({
-      tokenOrTicket: String(tokenOrTicket || ""),
-      day: day !== undefined && day !== null ? Number(day) : undefined,
-      gate: gate ? String(gate) : undefined,
-      simulatedDate: process.env.NODE_ENV !== "production" ? simulatedDate : undefined,
+      tokenOrTicket: String(tokenOrTicket || "").trim(),
+      gate: gate ? String(gate).trim() : undefined,
       scannerUser: req.user,
     });
 

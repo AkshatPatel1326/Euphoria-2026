@@ -50,7 +50,7 @@ export const scanPassEntryHandler = async (
   res: Response
 ): Promise<void> => {
   try {
-    const { tokenOrTicket, day, gate } = req.body;
+    const { tokenOrTicket, gate } = req.body || {};
 
     if (!tokenOrTicket || typeof tokenOrTicket !== "string" || !tokenOrTicket.trim()) {
       res.status(400).json({
@@ -71,16 +71,11 @@ export const scanPassEntryHandler = async (
       role: req.user?.role || "ENTRY_OPERATOR",
     };
 
-    const simulatedDate =
-      process.env.NODE_ENV !== "production" && req.body.simulatedDate
-        ? req.body.simulatedDate
-        : undefined;
-
+    // Client-supplied day and simulatedDate are explicitly ignored.
+    // Server-side Asia/Kolkata calendar date is authoritative for all public scans.
     const result = await PassEntryService.validateAndRecordEntry({
       tokenOrTicket: tokenOrTicket.trim(),
-      day: typeof day === "number" ? day : undefined,
       gate: typeof gate === "string" ? gate.trim() : undefined,
-      simulatedDate,
       scannerUser,
     });
 

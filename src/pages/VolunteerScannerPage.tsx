@@ -57,6 +57,8 @@ interface ScannerConfigResponse {
     activeDays: FestivalDayConfig[];
     currentDay: number;
     currentDayName: string;
+    currentDateString?: string;
+    currentDateFormatted?: string;
     isDayActive: boolean;
     suggestedGates: string[];
     totalDayEntries: number;
@@ -380,7 +382,6 @@ export default function VolunteerScannerPage() {
         } else {
           const res = await apiPost<{ status: string; data: ScanResult }>("/scanner/scan", {
             tokenOrTicket: tokenOrTicket.trim(),
-            day: targetDay,
             gate: targetGate,
           });
 
@@ -391,7 +392,7 @@ export default function VolunteerScannerPage() {
           const scanData = res.data;
           setLastResult(scanData);
 
-          const dateLabel = getDayDisplayName(targetDay);
+          const dateLabel = scanData.dayName || getDayDisplayName(scanData.day || targetDay);
           if (scanData.status === "VALID") {
             playSound("success");
             toast.success(`ENTRY ALLOWED — ${dateLabel}`);
@@ -963,44 +964,56 @@ export default function VolunteerScannerPage() {
             </div>
           </div>
 
-          {/* Day Selector (Festival Day) */}
+          {/* Read-Only Server-Side Authoritative Festival Date & Scanner Status */}
           <div className={gateMode !== "pass" ? "opacity-40 pointer-events-none" : ""}>
-            <label className="text-[11px] font-bold uppercase tracking-wider text-white/50 block mb-1.5 flex items-center gap-1.5">
-              <Calendar className="size-3.5 text-cyan-400" />
-              Festival Day {gateMode !== "pass" ? "(N/A for Event Gate)" : ""}
-            </label>
-            <div className="grid grid-cols-3 gap-1.5">
-              {(config?.festivalDays || [
-                { day: 1, name: "28 OCT 2026", isActive: false },
-                { day: 2, name: "29 OCT 2026", isActive: true },
-                { day: 3, name: "30 OCT 2026", isActive: true },
-              ]).map((d) => (
-                <button
-                  key={d.day}
-                  type="button"
-                  onClick={() => {
-                    // Mark that the operator has deliberately chosen a day so
-                    // fetchConfig will never override this selection again.
-                    hasUserSelectedDayRef.current = true;
-                    selectedDayRef.current = d.day;
-                    setSelectedDay(d.day);
-                  }}
-                  className={`py-1.5 px-2 rounded-lg text-xs font-medium border transition-all flex flex-col items-center justify-center cursor-pointer ${
-                    selectedDay === d.day
-                      ? "bg-cyan-500/20 border-cyan-400 text-cyan-200 shadow-sm shadow-cyan-500/20"
-                      : "bg-white/[0.04] border-white/[0.08] text-white/70 hover:bg-white/[0.08]"
+            <div className="flex items-center justify-between mb-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-white/50 flex items-center gap-1.5">
+                <Calendar className="size-3.5 text-cyan-400" />
+                Server Date (Asia/Kolkata)
+              </label>
+              <span className="text-[10px] text-cyan-400/80 font-medium bg-cyan-500/10 px-2 py-0.5 rounded border border-cyan-500/20">
+                Authoritative · Read-Only
+              </span>
+            </div>
+            <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.08] flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="p-2 rounded-lg bg-cyan-500/10 border border-cyan-500/20 text-cyan-300">
+                  <Calendar className="size-4" />
+                </div>
+                <div>
+                  <div className="text-xs font-bold text-white flex items-center gap-2">
+                    <span>
+                      {config?.currentDateFormatted || (config?.currentDayName ? `${config.currentDayName}` : "Asia/Kolkata Server Time")}
+                    </span>
+                    {config?.isDayActive && (
+                      <span className="text-[10px] text-cyan-300 font-semibold uppercase">
+                        (Active Day)
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[10px] text-white/50 font-medium mt-0.5">
+                    {config?.isDayActive
+                      ? "Festival Pass admission is active"
+                      : "Pass admission inactive (active Oct 29 & 30)"}
+                  </div>
+                </div>
+              </div>
+              <div>
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider border ${
+                    config?.isDayActive
+                      ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
+                      : "bg-amber-500/15 border-amber-500/30 text-amber-300"
                   }`}
                 >
-                  <span>{d.name}</span>
                   <span
-                    className={`text-[9px] font-bold uppercase ${
-                      d.isActive ? "text-emerald-400" : "text-amber-400/90"
+                    className={`size-1.5 rounded-full ${
+                      config?.isDayActive ? "bg-emerald-400 animate-pulse" : "bg-amber-400"
                     }`}
-                  >
-                    {d.isActive ? "Active" : "Inactive"}
-                  </span>
-                </button>
-              ))}
+                  />
+                  {config?.isDayActive ? "Scanner Active" : "Scanner Inactive"}
+                </span>
+              </div>
             </div>
           </div>
 

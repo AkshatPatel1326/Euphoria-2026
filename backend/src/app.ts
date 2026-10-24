@@ -5,6 +5,10 @@ import helmet from "helmet";
 import routes from "./routes";
 import { errorHandler } from "./middleware/errorHandler";
 import { generalLimiter } from "./middleware/rateLimiter";
+import { setTestDateOverridesEnabled } from "./config/festivalDays";
+
+// Enforce authoritative date validation: test date overrides are strictly disabled at server runtime
+setTestDateOverridesEnabled(false);
 
 const app: Application = express();
 

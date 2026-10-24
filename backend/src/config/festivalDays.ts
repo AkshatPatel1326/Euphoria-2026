@@ -35,6 +35,34 @@ export const DEFAULT_FESTIVAL_DATES: Record<number, string> = {
 let runtimeDay1ActiveOverride: boolean | null = null;
 let runtimeFestivalDatesOverride: Record<number, string> | null = null;
 
+// Security-critical flag: test date overrides are strictly forbidden in any running server
+// (production, staging, preview, development). Only automated tests may explicitly enable this.
+let runtimeTestOverridesAllowed = false;
+
+/**
+ * Programmatically enables or disables test date overrides (e.g. simulatedDate or dayOverride).
+ * MUST ONLY be called within automated test suites.
+ */
+export function setTestDateOverridesEnabled(enabled: boolean = true): void {
+  runtimeTestOverridesAllowed = enabled;
+}
+
+/**
+ * Checks whether test date overrides are currently enabled in memory.
+ */
+export function areTestDateOverridesEnabled(): boolean {
+  return runtimeTestOverridesAllowed;
+}
+
+/**
+ * Resets all runtime festival configuration overrides.
+ */
+export function resetFestivalDayRuntimeState(): void {
+  runtimeDay1ActiveOverride = null;
+  runtimeFestivalDatesOverride = null;
+  runtimeTestOverridesAllowed = false;
+}
+
 /**
  * Retrieves the configured calendar date string (YYYY-MM-DD) for a given festival day.
  * Precedence:
@@ -251,17 +279,14 @@ export interface ResolveDayOptions {
 /**
  * Authoritatively resolves the target festival day.
  *
- * IN PRODUCTION:
- * - The server-side date in Asia/Kolkata is authoritative.
- * - Client overrides are completely ignored.
- * - Dates outside 28-30 Oct 2026 return null (rejected).
- *
- * IN DEVELOPMENT / TESTING:
- * - Allows explicit testing of 28, 29, 30 Oct or outside dates via:
- *   1. simulatedDate (e.g. "2026-10-28", "2026-10-31")
- *   2. dayOverride (1, 2, 3)
- *   3. process.env.FESTIVAL_DATE_OVERRIDE (e.g. "2026-10-28")
- * - If none of these match or if simulated date is outside festival dates, returns null.
+ * SERVER-SIDE AUTHORITATIVE VALIDATION:
+ * - The server-side calendar date in Asia/Kolkata is strictly authoritative.
+ * - Client overrides (day, simulatedDate) are NEVER accepted in deployed or running servers.
+ * - Under NO circumstances does NODE_ENV determine whether overrides are permitted.
+ * - Overrides are ONLY permitted when explicitly enabled programmatically in test suites
+ *   via setTestDateOverridesEnabled(true).
+ * - Dates outside the configured active festival dates (October 29 and October 30, 2026) return null (rejected).
+ *   (October 28 is configured as inactive for pass entry).
  */
 export function resolveFestivalDay(
   dateOrOptions?: Date | ResolveDayOptions,
@@ -279,11 +304,12 @@ export function resolveFestivalDay(
     if (dateOrOptions.simulatedDate) simulatedDate = dateOrOptions.simulatedDate;
   }
 
-  const isProduction = process.env.NODE_ENV === "production";
   const daysConfig = getFestivalDaysConfig();
 
-  // DEVELOPMENT / TEST ONLY: support overrides for safe testing
-  if (!isProduction) {
+  // Overrides are ONLY evaluated when explicitly enabled in memory by automated test harnesses.
+  // NODE_ENV is NEVER used to permit overrides. In all deployed and running server environments,
+  // runtimeTestOverridesAllowed is false.
+  if (runtimeTestOverridesAllowed) {
     // 1. Simulated date parameter (e.g. "2026-10-28" or outside date "2026-10-31")
     if (simulatedDate) {
       const simDateObj = typeof simulatedDate === "string" ? new Date(simulatedDate) : simulatedDate;
@@ -297,7 +323,7 @@ export function resolveFestivalDay(
       return null;
     }
 
-    // 2. Explicit day override (1, 2, 3) from development station or test script
+    // 2. Explicit day override (1, 2, 3) from explicit test runner
     if (dayOverride !== undefined && dayOverride !== null && !isNaN(Number(dayOverride))) {
       const overrideNum = Number(dayOverride);
       const config = daysConfig[overrideNum];

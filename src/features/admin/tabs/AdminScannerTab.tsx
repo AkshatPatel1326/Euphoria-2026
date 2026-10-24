@@ -52,6 +52,8 @@ interface ScannerConfigResponse {
     activeDays: FestivalDayConfig[];
     currentDay: number;
     currentDayName: string;
+    currentDateString?: string;
+    currentDateFormatted?: string;
     isDayActive: boolean;
     suggestedGates: string[];
     totalDayEntries: number;
@@ -285,7 +287,6 @@ export function AdminScannerTab({ isAdmin }: { isAdmin: boolean }) {
             "/admin/passes/scan-entry",
             {
               tokenOrTicket: tokenOrTicket.trim(),
-              day: targetDay,
               gate: targetGate,
             }
           );
@@ -509,58 +510,32 @@ export function AdminScannerTab({ isAdmin }: { isAdmin: boolean }) {
               </div>
             </div>
 
-            {/* Festival Day Selector (only relevant if Festival Pass mode) */}
+            {/* Server-Side Authoritative Festival Date (Read-Only) */}
             {gateMode === "pass" && (
               <div className="flex items-center gap-3">
                 <div className="p-2.5 rounded-xl bg-purple-500/10 border border-purple-500/20 text-purple-300">
                   <Calendar className="size-5" />
                 </div>
                 <div>
-                  <span className="text-xs text-white/50 block font-medium">Active Festival Day:</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs text-white/50 block font-medium">Server Date (Asia/Kolkata):</span>
+                    <span className="text-[9px] text-purple-400 font-semibold bg-purple-500/10 px-1.5 py-0.2 rounded border border-purple-500/20">
+                      Authoritative
+                    </span>
+                  </div>
                   <div className="flex items-center gap-2 mt-1">
-                    <Select
-                      value={String(selectedDay)}
-                      onValueChange={(val) => {
-                        const num = Number(val);
-                        selectedDayRef.current = num;
-                        setSelectedDay(num);
-                      }}
+                    <span className="text-xs font-bold text-white bg-white/[0.06] px-2.5 py-1 rounded-md border border-white/[0.1]">
+                      {config?.currentDateFormatted || (config?.currentDayName ? `${config.currentDayName}` : "Asia/Kolkata Server Time")}
+                    </span>
+                    <Badge
+                      className={`text-[10px] ${
+                        config?.isDayActive
+                          ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
+                          : "bg-amber-500/15 text-amber-300 border-amber-500/30"
+                      }`}
                     >
-                      <SelectTrigger className="w-[180px] h-8 bg-white/[0.04] border-white/[0.1] text-xs font-semibold text-white">
-                        <SelectValue placeholder="Select Festival Day" />
-                      </SelectTrigger>
-                      <SelectContent className="bg-[#1a1435] border-white/[0.1] text-white text-xs">
-                        {(config?.festivalDays || [
-                          { day: 1, name: "28 OCT 2026", isActive: false },
-                          { day: 2, name: "29 OCT 2026", isActive: true },
-                          { day: 3, name: "30 OCT 2026", isActive: true },
-                        ]).map((d) => (
-                          <SelectItem
-                            key={d.day}
-                            value={String(d.day)}
-                            className={d.isActive ? "text-emerald-300 font-medium" : "text-amber-300/80 font-medium"}
-                          >
-                            {d.name} {d.isActive ? "(Active)" : "(Inactive)"}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-
-                    {(() => {
-                      const currentDayConfig = config?.festivalDays?.find((d) => d.day === selectedDay);
-                      const isActive = currentDayConfig ? currentDayConfig.isActive : selectedDay !== 1;
-                      return (
-                        <Badge
-                          className={`text-[10px] ${
-                            isActive
-                              ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
-                              : "bg-amber-500/15 text-amber-300 border-amber-500/30"
-                          }`}
-                        >
-                          {isActive ? "Active" : "Inactive"}
-                        </Badge>
-                      );
-                    })()}
+                      {config?.isDayActive ? "Scanner Active" : "Scanner Inactive"}
+                    </Badge>
                   </div>
                 </div>
               </div>

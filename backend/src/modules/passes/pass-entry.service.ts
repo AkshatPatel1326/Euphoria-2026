@@ -6,6 +6,11 @@ import {
   getAllFestivalDays,
   getActiveFestivalDays,
   FESTIVAL_DAYS_CONFIG,
+  setTestDateOverridesEnabled,
+  areTestDateOverridesEnabled,
+  resetFestivalDayRuntimeState,
+  getKolkataDateString,
+  formatFestivalDayName,
 } from "../../config/festivalDays";
 
 export type ScanEntryStatus =
@@ -54,6 +59,10 @@ export interface ScannerUserContext {
 }
 
 export class PassEntryService {
+  public static setTestDateOverridesEnabled = setTestDateOverridesEnabled;
+  public static areTestDateOverridesEnabled = areTestDateOverridesEnabled;
+  public static resetFestivalDayRuntimeState = resetFestivalDayRuntimeState;
+
   /**
    * Retrieves scanner settings, active days, and entry statistics for the Admin Scanner UI.
    */
@@ -75,12 +84,17 @@ export class PassEntryService {
       where: { day: currentDayNum },
     });
 
+    const kolkataDateStr = getKolkataDateString();
+    const currentDateFormatted = formatFestivalDayName(kolkataDateStr);
+
     return {
       festivalDays: days,
       activeDays,
       currentDay: currentDayNum,
       currentDayName: FESTIVAL_DAYS_CONFIG[currentDayNum]?.name || FESTIVAL_DAYS_CONFIG[2]?.name || "Festival Day",
-      isDayActive: FESTIVAL_DAYS_CONFIG[currentDayNum]?.isActive ?? false,
+      currentDateString: kolkataDateStr,
+      currentDateFormatted,
+      isDayActive: Boolean(resolved && resolved.config.isActive),
       suggestedGates: defaultGates,
       totalDayEntries: entriesCount,
     };
@@ -96,9 +110,10 @@ export class PassEntryService {
     day?: number;
     gate?: string;
     simulatedDate?: string | Date;
+    date?: Date;
     scannerUser: ScannerUserContext;
   }): Promise<ScanValidationResult> {
-    const { tokenOrTicket, day, gate, simulatedDate, scannerUser } = params;
+    const { tokenOrTicket, day, gate, simulatedDate, date, scannerUser } = params;
 
     // 1. Sanitize raw input
     const queryStr = (tokenOrTicket || "").trim();
@@ -107,17 +122,19 @@ export class PassEntryService {
         status: "INVALID",
         message: "INVALID PASS",
         entryAllowed: false,
-        day: day || 1,
-        dayName: FESTIVAL_DAYS_CONFIG[day || 1]?.name || "Festival Pass",
+        day: 0,
+        dayName: "Festival Pass",
         gate,
       };
     }
 
     // 2. Resolve Festival Day (authoritatively via Asia/Kolkata server time)
+    // Client-supplied day/simulatedDate are ignored unless test overrides are explicitly enabled in memory
+    const testOverridesAllowed = areTestDateOverridesEnabled();
     const resolved = resolveFestivalDay({
-      date: new Date(),
-      dayOverride: day,
-      simulatedDate,
+      date: (testOverridesAllowed && date) ? date : new Date(),
+      dayOverride: testOverridesAllowed ? day : undefined,
+      simulatedDate: testOverridesAllowed ? simulatedDate : undefined,
     });
 
     if (!resolved) {
@@ -125,8 +142,8 @@ export class PassEntryService {
         status: "INVALID_DAY",
         message: "CURRENT DATE IS NOT AN ACTIVE FESTIVAL DATE",
         entryAllowed: false,
-        day: day || 0,
-        dayName: day && FESTIVAL_DAYS_CONFIG[day] ? FESTIVAL_DAYS_CONFIG[day].name : "Outside Festival Dates",
+        day: 0,
+        dayName: "Outside Festival Dates",
         gate,
       };
     }
@@ -322,8 +339,10 @@ export class PassEntryService {
    * Retrieves recent pass entries for live gate monitoring.
    */
   public static async getRecentEntries(day?: number, limit: number = 20) {
-    const resolved = resolveFestivalDay(new Date(), day);
-    const targetDay = resolved?.day || 1;
+    const resolved = resolveFestivalDay();
+    const targetDay = (typeof day === "number" && day >= 1 && day <= 3)
+      ? day
+      : (resolved?.day || 2);
 
     const entries = await prisma.passEntry.findMany({
       where: { day: targetDay },
