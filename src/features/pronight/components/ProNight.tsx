@@ -38,17 +38,17 @@ export const PRO_NIGHT_VENUE = "Euphoria Main Stage";
  * simply populate this configuration object without redesigning the layout.
  */
 export const RED_BULL_EVENT_CONFIG = {
-  isRevealed: false,
-  posterUrl: null as string | null, // e.g. "/assets/Redbull_Event.jpg" when available
-  name: "Red Bull DJ Night",
+  isRevealed: true,
+  posterUrl: "/assets/Teri Miko DJ.jpg",
+  name: "RED BULL DIRECTIONS",
   subtitle: "Official DJ Experience",
   venue: "Euphoria Arena Grounds",
   date: "October 29, 2026",
   time: "06:00 PM Onwards",
   description:
-    "An electrifying night of high-octane electronic beats, festival anthems, and sensory soundscapes.",
+    "An interactive DJ experience where the crowd helps shape the music in real time, creating an electrifying mix driven by audience choices.",
   statusText: "LINEUP REVEAL SOON",
-  actionText: "STAY TUNED",
+  actionText: "GET FESTIVAL PASS",
 };
 
 export function ProNight() {
@@ -373,12 +373,22 @@ export function ProNight() {
             >
               {/* If official poster is available in the future, render image container */}
               {RED_BULL_EVENT_CONFIG.isRevealed && RED_BULL_EVENT_CONFIG.posterUrl ? (
-                <div className="relative w-full aspect-[16/9] sm:aspect-[2/1] rounded-xl overflow-hidden border border-white/10 mb-4">
+                <div className="relative w-full aspect-[16/9] sm:aspect-[2/1] rounded-xl overflow-hidden border border-white/10 mb-4 bg-black/40">
                   <img
                     src={RED_BULL_EVENT_CONFIG.posterUrl}
                     alt={RED_BULL_EVENT_CONFIG.name}
-                    className="w-full h-full object-cover"
+                    className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-700"
+                    loading="lazy"
                   />
+                  {/* Slot category badge */}
+                  <div className="absolute top-3 left-3 z-10">
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/70 backdrop-blur-md border border-white/15">
+                      <Music2 className="size-3 text-rose-400" />
+                      <span className="text-[10px] font-extrabold tracking-[0.15em] uppercase text-white/90">
+                        OFFICIAL PARTNER STAGE
+                      </span>
+                    </div>
+                  </div>
                 </div>
               ) : (
                 /* Intentional Dark Cinematic Media Placeholder */
@@ -461,7 +471,7 @@ export function ProNight() {
               </div>
 
               {/* Status & Replacement-Ready Footer */}
-              <div className="mt-5 sm:mt-6 pt-4 sm:pt-5 border-t border-white/[0.08] flex items-center justify-between gap-3 min-h-[44px]">
+              <div className="mt-5 sm:mt-6 pt-4 sm:pt-5 border-t border-white/[0.08] flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 sm:gap-4 min-h-[44px]">
                 <div className="inline-flex items-center gap-2">
                   <span className="relative flex h-2 w-2 shrink-0">
                     <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
@@ -476,11 +486,12 @@ export function ProNight() {
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    navigate("/events/red-bull-dj-night");
+                    handleGetFestivalPass();
                   }}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-[11px] font-bold tracking-wider uppercase text-white/70 hover:text-white transition-all cursor-pointer shrink-0"
+                  className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-xl font-black text-xs tracking-[0.15em] uppercase bg-gradient-to-r from-euphoria-aqua via-cyan-300 to-euphoria-aqua text-neutral-950 hover:brightness-110 transition-all duration-300 shadow-lg shadow-euphoria-aqua/20 hover:shadow-euphoria-aqua/35 hover:scale-[1.02] active:scale-[0.98] cursor-pointer shrink-0"
                 >
                   <span>{RED_BULL_EVENT_CONFIG.actionText}</span>
+                  <ArrowRight className="size-4 text-neutral-950" />
                 </button>
               </div>
             </div>
@@ -582,17 +593,8 @@ export function ProNight() {
                   </div>
                 </div>
 
-                {/* Festival Pass Benefit Callout */}
-                <div className="mt-3.5 px-3 py-2 rounded-xl bg-euphoria-gold/[0.08] border border-euphoria-gold/25 flex items-center gap-2">
-                  <Ticket className="size-3.5 text-euphoria-gold shrink-0" />
-                  <p className="text-[11px] sm:text-xs text-white/85 leading-snug">
-                    Festival Pass holders can use their Ticket ID to get the Standup Comedy ticket for{" "}
-                    <span className="font-bold text-euphoria-gold">₹49</span>. You can find your Ticket ID under My Tickets.
-                  </p>
-                </div>
-
                 {/* CTA Button */}
-                <div className="mt-4 pt-3.5 border-t border-white/[0.08]">
+                <div className="mt-5 pt-4 border-t border-white/[0.08]">
                   <button
                     onClick={() => navigate("/events/standup-comedy")}
                     className="w-full h-11 sm:h-12 inline-flex items-center justify-center gap-2 px-5 rounded-xl font-bold text-xs tracking-wider uppercase bg-white/[0.08] hover:bg-euphoria-gold hover:text-neutral-950 text-white border border-white/15 hover:border-euphoria-gold transition-all duration-300 active:scale-[0.98] cursor-pointer shadow-md"
