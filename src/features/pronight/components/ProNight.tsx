@@ -470,15 +470,14 @@ export function ProNight() {
                 </div>
               </div>
 
-              {/* Status & Replacement-Ready Footer */}
-              <div className="mt-5 sm:mt-6 pt-4 sm:pt-5 border-t border-white/[0.08] flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 sm:gap-4 min-h-[44px]">
-                <div className="inline-flex items-center gap-2">
-                  <span className="relative flex h-2 w-2 shrink-0">
-                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
-                    <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-500" />
+              {/* Pass Access Statement & CTA Button */}
+              <div className="mt-5 sm:mt-6 pt-4 sm:pt-5 border-t border-white/[0.08] flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 sm:gap-4">
+                <div className="flex sm:block items-center justify-between sm:justify-start">
+                  <span className="text-[10px] font-bold uppercase tracking-[0.2em] text-white/40 block">
+                    Access Type
                   </span>
-                  <span className="text-[11px] sm:text-xs font-black uppercase tracking-[0.14em] sm:tracking-[0.18em] text-white/80">
-                    {RED_BULL_EVENT_CONFIG.statusText}
+                  <span className="text-xs sm:text-[13px] font-extrabold text-white/90">
+                    Included with Euphoria Pass
                   </span>
                 </div>
 
