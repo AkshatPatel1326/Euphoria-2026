@@ -368,8 +368,7 @@ export function ProNight() {
             />
 
             <div
-              onClick={() => navigate("/events/red-bull-dj-night")}
-              className="relative h-full flex flex-col justify-between rounded-2xl sm:rounded-3xl border border-white/[0.1] group-hover:border-rose-500/35 bg-[#0b0614]/90 backdrop-blur-xl p-5 sm:p-7 overflow-hidden transition-all duration-500 shadow-[0_20px_60px_rgba(0,0,0,0.6)] cursor-pointer"
+              className="relative h-full flex flex-col justify-between rounded-2xl sm:rounded-3xl border border-white/[0.1] group-hover:border-rose-500/35 bg-[#0b0614]/90 backdrop-blur-xl p-5 sm:p-7 overflow-hidden transition-all duration-500 shadow-[0_20px_60px_rgba(0,0,0,0.6)]"
             >
               {/* If official poster is available in the future, render image container */}
               {RED_BULL_EVENT_CONFIG.isRevealed && RED_BULL_EVENT_CONFIG.posterUrl ? (
@@ -483,10 +482,7 @@ export function ProNight() {
 
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    handleGetFestivalPass();
-                  }}
+                  onClick={handleGetFestivalPass}
                   className="w-full sm:w-auto min-h-[44px] inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-xl font-black text-xs tracking-[0.15em] uppercase bg-gradient-to-r from-euphoria-aqua via-cyan-300 to-euphoria-aqua text-neutral-950 hover:brightness-110 transition-all duration-300 shadow-lg shadow-euphoria-aqua/20 hover:shadow-euphoria-aqua/35 hover:scale-[1.02] active:scale-[0.98] cursor-pointer shrink-0"
                 >
                   <span>{RED_BULL_EVENT_CONFIG.actionText}</span>
