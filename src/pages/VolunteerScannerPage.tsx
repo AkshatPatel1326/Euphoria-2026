@@ -73,7 +73,19 @@ interface ScannerConfigResponse {
 }
 
 interface ScanResult {
-  status: "VALID" | "ALREADY_USED" | "INVALID" | "INACTIVE" | "UNCONFIRMED" | "DAY_DISABLED" | "INVALID_DAY";
+  status:
+    | "VALID"
+    | "ALREADY_USED"
+    | "INVALID"
+    | "INVALID_EVENT"
+    | "EVENT_DATE_INACTIVE"
+    | "EVENT_EXPIRED"
+    | "UNSUPPORTED_GATE_EVENT"
+    | "INACTIVE"
+    | "UNCONFIRMED"
+    | "DAY_DISABLED"
+    | "INVALID_DAY"
+    | string;
   message: string;
   entryAllowed: boolean;
   holder?: {
@@ -84,6 +96,23 @@ interface ScanResult {
     passNumber: string;
     isActive: boolean;
     orderStatus: string;
+  };
+  registration?: {
+    id: string;
+    registrationNumber: string;
+    fullName: string;
+    email: string;
+    eventId: string;
+    eventName: string;
+    eventDate?: string;
+    status: string;
+    isActive: boolean;
+  };
+  targetEvent?: {
+    id: string;
+    name: string;
+    date?: string;
+    venue?: string;
   };
   day?: number;
   dayName?: string;

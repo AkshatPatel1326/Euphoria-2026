@@ -1,6 +1,8 @@
 import { prisma } from "../../lib/prisma";
 import { HttpError } from "../../lib/errors";
 import { RegistrationStatus, Role } from "../../../generated/prisma/client";
+import { isEventQrSupported } from "../events/event-qr.service";
+import { EventEntryService } from "../events/event-entry.service";
 import {
   resolveFestivalDay,
   getAllFestivalDays,
@@ -20,7 +22,11 @@ export type ScanEntryStatus =
   | "INACTIVE"
   | "UNCONFIRMED"
   | "DAY_DISABLED"
-  | "INVALID_DAY";
+  | "INVALID_DAY"
+  | "INVALID_EVENT"
+  | "EVENT_DATE_INACTIVE"
+  | "EVENT_EXPIRED"
+  | "UNSUPPORTED_GATE_EVENT";
 
 export interface ScanValidationResult {
   status: ScanEntryStatus;
@@ -34,6 +40,23 @@ export interface ScanValidationResult {
     passNumber: string;
     isActive: boolean;
     orderStatus: string;
+  };
+  registration?: {
+    id: string;
+    registrationNumber: string;
+    fullName: string;
+    email: string;
+    eventId: string;
+    eventName: string;
+    eventDate?: string;
+    status: string;
+    isActive: boolean;
+  };
+  targetEvent?: {
+    id: string;
+    name: string;
+    date?: string;
+    venue?: string;
   };
   day: number;
   dayName: string;
@@ -128,41 +151,60 @@ export class PassEntryService {
       };
     }
 
-    // 2. Resolve Festival Day (authoritatively via Asia/Kolkata server time)
-    // Client-supplied day/simulatedDate are ignored unless test overrides are explicitly enabled in memory
-    const testOverridesAllowed = areTestDateOverridesEnabled();
-    const resolved = resolveFestivalDay({
-      date: (testOverridesAllowed && date) ? date : new Date(),
-      dayOverride: testOverridesAllowed ? day : undefined,
-      simulatedDate: testOverridesAllowed ? simulatedDate : undefined,
+    // 1b. Check if this is an Event Registration Pass (e.g., Standup Comedy, Magic Show)
+    // Individual cultural events (such as Standup Comedy on Oct 28) have distinct validity schedules
+    // and are tracked in the Registration table rather than the PassHolder table.
+    const eventReg = await prisma.registration.findFirst({
+      where: {
+        OR: [
+          { qrToken: queryStr },
+          { registrationNumber: { equals: queryStr, mode: "insensitive" } },
+        ],
+      },
+      select: {
+        id: true,
+        eventId: true,
+      },
     });
 
-    if (!resolved) {
-      return {
-        status: "INVALID_DAY",
-        message: "CURRENT DATE IS NOT AN ACTIVE FESTIVAL DATE",
-        entryAllowed: false,
-        day: 0,
-        dayName: "Outside Festival Dates",
+    if (eventReg) {
+      const eventResult = await EventEntryService.validateAndRecordEntry({
+        tokenOrTicket: queryStr,
+        eventId: eventReg.eventId,
         gate,
+        date,
+        simulatedDate,
+        scannerUser,
+      });
+
+      return {
+        status: eventResult.status,
+        message: eventResult.message,
+        entryAllowed: eventResult.entryAllowed,
+        registration: eventResult.registration,
+        targetEvent: eventResult.targetEvent,
+        day: 1,
+        dayName: eventResult.targetEvent?.name || "Event Pass",
+        gate: eventResult.entry?.gate || gate,
+        entry: eventResult.entry
+          ? {
+              id: eventResult.entry.id,
+              enteredAt: eventResult.entry.enteredAt,
+              gate: eventResult.entry.gate,
+              scannedBy: eventResult.entry.scannedBy,
+            }
+          : undefined,
+        previousEntry: eventResult.previousEntry
+          ? {
+              enteredAt: eventResult.previousEntry.enteredAt,
+              gate: eventResult.previousEntry.gate,
+              scannedBy: eventResult.previousEntry.scannedBy,
+            }
+          : undefined,
       };
     }
 
-    const { day: targetDay, config: dayConfig } = resolved;
-
-    // 3. Active Festival Date Guard
-    if (!dayConfig.isActive) {
-      return {
-        status: "DAY_DISABLED",
-        message: `${dayConfig.name} IS CURRENTLY NOT ACTIVE FOR ENTRY`,
-        entryAllowed: false,
-        day: targetDay,
-        dayName: dayConfig.name,
-        gate,
-      };
-    }
-
-    // 4. PassHolder Lookup (Unified lookup: QR token OR Ticket Number)
+    // 2. PassHolder Lookup (Unified lookup: QR token OR Ticket Number)
     // Supports case-insensitive ticket number input for manual entry fallback
     const holder = await prisma.passHolder.findFirst({
       where: {
@@ -186,6 +228,40 @@ export class PassEntryService {
       return {
         status: "INVALID",
         message: "INVALID PASS",
+        entryAllowed: false,
+        day: 0,
+        dayName: "Festival Pass",
+        gate,
+      };
+    }
+
+    // 3. Resolve Festival Day (authoritatively via Asia/Kolkata server time)
+    // Client-supplied day/simulatedDate are ignored unless test overrides are explicitly enabled in memory
+    const testOverridesAllowed = areTestDateOverridesEnabled();
+    const resolved = resolveFestivalDay({
+      date: (testOverridesAllowed && date) ? date : new Date(),
+      dayOverride: testOverridesAllowed ? day : undefined,
+      simulatedDate: testOverridesAllowed ? simulatedDate : undefined,
+    });
+
+    if (!resolved) {
+      return {
+        status: "INVALID_DAY",
+        message: "CURRENT DATE IS NOT AN ACTIVE FESTIVAL DATE",
+        entryAllowed: false,
+        day: 0,
+        dayName: "Outside Festival Dates",
+        gate,
+      };
+    }
+
+    const { day: targetDay, config: dayConfig } = resolved;
+
+    // 4. Active Festival Date Guard
+    if (!dayConfig.isActive) {
+      return {
+        status: "DAY_DISABLED",
+        message: `${dayConfig.name} IS CURRENTLY NOT ACTIVE FOR ENTRY`,
         entryAllowed: false,
         day: targetDay,
         dayName: dayConfig.name,

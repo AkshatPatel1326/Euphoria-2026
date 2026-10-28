@@ -2,6 +2,10 @@ import { prisma } from "../../lib/prisma";
 import { HttpError } from "../../lib/errors";
 import { RegistrationStatus, Role } from "../../../generated/prisma/client";
 import { isEventQrSupported } from "./event-qr.service";
+import {
+  getKolkataDateString,
+  areTestDateOverridesEnabled,
+} from "../../config/festivalDays";
 
 export type ScanEventEntryStatus =
   | "VALID"
@@ -10,7 +14,36 @@ export type ScanEventEntryStatus =
   | "INVALID"
   | "INACTIVE"
   | "UNCONFIRMED"
-  | "UNSUPPORTED_GATE_EVENT";
+  | "UNSUPPORTED_GATE_EVENT"
+  | "EVENT_DATE_INACTIVE"
+  | "EVENT_EXPIRED";
+
+export function parseEventDateToKolkataDateString(
+  eventDateStr: string | null | undefined
+): string | null {
+  if (!eventDateStr) return null;
+  const trimmed = eventDateStr.trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const match = trimmed.match(/^(\d{1,2})\s+([A-Za-z]+)\s+(\d{4})/);
+  if (match) {
+    const day = parseInt(match[1], 10);
+    const monthName = match[2].toLowerCase().substring(0, 3);
+    const year = match[3];
+    const months: Record<string, string> = {
+      jan: "01", feb: "02", mar: "03", apr: "04", may: "05", jun: "06",
+      jul: "07", aug: "08", sep: "09", oct: "10", nov: "11", dec: "12",
+    };
+    const month = months[monthName];
+    if (month && !isNaN(day)) {
+      return `${year}-${month}-${String(day).padStart(2, "0")}`;
+    }
+  }
+  const parsed = new Date(trimmed);
+  if (!isNaN(parsed.getTime())) {
+    return getKolkataDateString(parsed);
+  }
+  return null;
+}
 
 export interface EventScanValidationResult {
   status: ScanEventEntryStatus;
@@ -61,11 +94,13 @@ export class EventEntryService {
    */
   public static async validateAndRecordEntry(params: {
     tokenOrTicket: string;
-    eventId: string;
+    eventId?: string;
     gate?: string;
+    date?: Date;
+    simulatedDate?: string | Date;
     scannerUser: ScannerUserContext;
   }): Promise<EventScanValidationResult> {
-    const { tokenOrTicket, eventId, gate, scannerUser } = params;
+    const { tokenOrTicket, eventId, gate, date, simulatedDate, scannerUser } = params;
 
     if (!tokenOrTicket || typeof tokenOrTicket !== "string" || tokenOrTicket.trim() === "") {
       return {
@@ -75,40 +110,9 @@ export class EventEntryService {
       };
     }
 
-    if (!eventId || typeof eventId !== "string" || eventId.trim() === "") {
-      return {
-        status: "UNSUPPORTED_GATE_EVENT",
-        message: "Scanner must select an event gate before scanning.",
-        entryAllowed: false,
-      };
-    }
-
     const cleanInput = tokenOrTicket.trim();
-    const cleanEventId = eventId.trim();
 
-    if (!isEventQrSupported(cleanEventId)) {
-      return {
-        status: "UNSUPPORTED_GATE_EVENT",
-        message: `Event ${cleanEventId} does not use QR entry scanning.`,
-        entryAllowed: false,
-      };
-    }
-
-    // Lookup gate event details
-    const targetEvent = await prisma.event.findUnique({
-      where: { id: cleanEventId },
-      select: { id: true, name: true, date: true, venue: true },
-    });
-
-    if (!targetEvent) {
-      return {
-        status: "UNSUPPORTED_GATE_EVENT",
-        message: `Target event ${cleanEventId} not found in database.`,
-        entryAllowed: false,
-      };
-    }
-
-    // Lookup Registration by qrToken OR registrationNumber
+    // 1. Lookup Registration by qrToken OR registrationNumber (case-insensitive)
     const registration = await prisma.registration.findFirst({
       where: {
         OR: [
@@ -127,12 +131,35 @@ export class EventEntryService {
         status: "INVALID",
         message: "Invalid QR Code / Ticket — No matching event registration found.",
         entryAllowed: false,
-        targetEvent: {
-          id: targetEvent.id,
-          name: targetEvent.name,
-          date: targetEvent.date || undefined,
-          venue: targetEvent.venue || undefined,
-        },
+      };
+    }
+
+    // 2. Determine target event ID
+    const effectiveEventId = (eventId && typeof eventId === "string" && eventId.trim() !== "")
+      ? eventId.trim()
+      : registration.eventId;
+
+    if (!isEventQrSupported(effectiveEventId)) {
+      return {
+        status: "UNSUPPORTED_GATE_EVENT",
+        message: `Event ${effectiveEventId} does not use QR entry scanning.`,
+        entryAllowed: false,
+      };
+    }
+
+    // Lookup gate event details if not included in registration or if different
+    const targetEvent = registration.event && registration.event.id === effectiveEventId
+      ? registration.event
+      : await prisma.event.findUnique({
+          where: { id: effectiveEventId },
+          select: { id: true, name: true, date: true, venue: true },
+        });
+
+    if (!targetEvent) {
+      return {
+        status: "UNSUPPORTED_GATE_EVENT",
+        message: `Target event ${effectiveEventId} not found in database.`,
+        entryAllowed: false,
       };
     }
 
@@ -148,8 +175,8 @@ export class EventEntryService {
       isActive: registration.isActive,
     };
 
-    // 1. Check Event Matching: Is this ticket for the gate currently being scanned?
-    if (registration.eventId !== cleanEventId) {
+    // 3. Check Event Matching: If caller specified an eventId, ensure this ticket matches that event
+    if (registration.eventId !== effectiveEventId) {
       return {
         status: "INVALID_EVENT",
         message: `INVALID EVENT: This ticket is for "${registration.event?.name || registration.eventId}", not "${targetEvent.name}".`,
@@ -164,7 +191,33 @@ export class EventEntryService {
       };
     }
 
-    // 2. Check Registration Confirmation Status
+    // 4. Date Validation (Asia/Kolkata timezone authoritative)
+    const testOverridesAllowed = areTestDateOverridesEnabled();
+    const effectiveDate = (testOverridesAllowed && date) ? date : new Date();
+    const todayKolkata = (testOverridesAllowed && simulatedDate)
+      ? (typeof simulatedDate === "string" ? simulatedDate : getKolkataDateString(simulatedDate))
+      : getKolkataDateString(effectiveDate);
+
+    const eventDateKolkata = parseEventDateToKolkataDateString(targetEvent.date);
+    if (eventDateKolkata && todayKolkata !== eventDateKolkata) {
+      const isExpired = todayKolkata > eventDateKolkata;
+      return {
+        status: isExpired ? "EVENT_EXPIRED" : "EVENT_DATE_INACTIVE",
+        message: isExpired
+          ? `ENTRY DENIED: This event took place on ${targetEvent.date || eventDateKolkata} and has concluded.`
+          : `ENTRY DENIED: This event is scheduled for ${targetEvent.date || eventDateKolkata}. Entry is not permitted today.`,
+        entryAllowed: false,
+        registration: regSummary,
+        targetEvent: {
+          id: targetEvent.id,
+          name: targetEvent.name,
+          date: targetEvent.date || undefined,
+          venue: targetEvent.venue || undefined,
+        },
+      };
+    }
+
+    // 5. Check Registration Confirmation Status
     if (registration.status !== RegistrationStatus.CONFIRMED) {
       return {
         status: "UNCONFIRMED",
@@ -178,7 +231,7 @@ export class EventEntryService {
       };
     }
 
-    // 3. Check Active Status
+    // 6. Check Active Status
     if (!registration.isActive) {
       return {
         status: "INACTIVE",
@@ -192,11 +245,11 @@ export class EventEntryService {
       };
     }
 
-    // 4. Check If Already Used
+    // 7. Check If Already Used
     if (registration.eventEntry) {
       return {
         status: "ALREADY_USED",
-        message: `ALREADY USED: This ticket entered on ${registration.eventEntry.enteredAt.toLocaleTimeString()} at ${registration.eventEntry.gate || "Gate"}.`,
+        message: `ALREADY USED: This ticket entered on ${registration.eventEntry.enteredAt.toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata" })} at ${registration.eventEntry.gate || "Gate"}.`,
         entryAllowed: false,
         registration: regSummary,
         targetEvent: {
@@ -211,7 +264,7 @@ export class EventEntryService {
       };
     }
 
-    // 5. Atomic Recording inside Prisma Transaction with Duplicate Protection
+    // 8. Atomic Recording inside Prisma Transaction with Duplicate Protection
     try {
       const newEntry = await prisma.$transaction(async (tx) => {
         // Double check within transaction
@@ -226,7 +279,7 @@ export class EventEntryService {
         return await tx.eventEntry.create({
           data: {
             registrationId: registration.id,
-            eventId: cleanEventId,
+            eventId: effectiveEventId,
             gate: gate || "Main Gate",
             scannerId: scannerUser.id,
             scannedBy: scannerUser.name || scannerUser.email,

@@ -22,6 +22,9 @@ export interface ScannerResultData {
     | "ALREADY_USED"
     | "INVALID"
     | "INVALID_EVENT"
+    | "EVENT_DATE_INACTIVE"
+    | "EVENT_EXPIRED"
+    | "UNSUPPORTED_GATE_EVENT"
     | "INACTIVE"
     | "UNCONFIRMED"
     | "DAY_DISABLED"
@@ -164,9 +167,13 @@ export const ScannerResultCard: React.FC<ScannerResultCardProps> = ({
       case "VALID":
         return {
           title: "ENTRY ALLOWED",
-          badgeBanner: "✓ ENTRY ALLOWED — VALID PASS",
+          badgeBanner: result.registration
+            ? `✓ ENTRY ALLOWED — ${result.registration.eventName.toUpperCase()}`
+            : "✓ ENTRY ALLOWED — VALID PASS",
           badgePill: "ADMIT ATTENDEE",
-          subtitle: "Valid Euphoria 2026 Festival Pass",
+          subtitle: result.registration
+            ? `Valid ${result.registration.eventName} Pass`
+            : "Valid Euphoria 2026 Festival Pass",
           themeColor: "emerald",
           headerBg: "bg-emerald-600",
           headerBorder: "border-emerald-400",
@@ -181,10 +188,14 @@ export const ScannerResultCard: React.FC<ScannerResultCardProps> = ({
 
       case "ALREADY_USED":
         return {
-          title: "ALREADY USED TODAY",
-          badgeBanner: "✕ ENTRY DENIED — ALREADY SCANNED TODAY",
+          title: result.registration ? "ALREADY USED" : "ALREADY USED TODAY",
+          badgeBanner: result.registration
+            ? "✕ ENTRY DENIED — TICKET ALREADY USED"
+            : "✕ ENTRY DENIED — ALREADY SCANNED TODAY",
           badgePill: "DO NOT ADMIT",
-          subtitle: `This pass has already been used for entry on ${festivalDate}.`,
+          subtitle: result.registration
+            ? (result.message || "This event ticket has already been used for entry.")
+            : `This pass has already been used for entry on ${festivalDate}.`,
           themeColor: "red",
           headerBg: "bg-red-600",
           headerBorder: "border-red-400",
@@ -231,6 +242,60 @@ export const ScannerResultCard: React.FC<ScannerResultCardProps> = ({
           icon: <Ban className="size-16 sm:size-20 md:size-24 text-red-400 shrink-0" />,
           buttonBg: "bg-red-600 hover:bg-red-500 active:bg-red-700 text-white",
           progressBg: "bg-red-400",
+        };
+
+      case "EVENT_DATE_INACTIVE":
+        return {
+          title: "DATE NOT ACTIVE",
+          badgeBanner: "✕ ENTRY DENIED — EVENT DATE INACTIVE",
+          badgePill: "DO NOT ADMIT",
+          subtitle: result.message || "This event is scheduled for a different date. Entry is not permitted today.",
+          themeColor: "red",
+          headerBg: "bg-red-600",
+          headerBorder: "border-red-400",
+          headerText: "text-white",
+          cardBg: "bg-[#200b0f]",
+          cardBorder: "border-red-500",
+          iconBg: "bg-red-500/20 border border-red-400/40 text-red-400",
+          icon: <Calendar className="size-16 sm:size-20 md:size-24 text-red-400 shrink-0" />,
+          buttonBg: "bg-red-600 hover:bg-red-500 active:bg-red-700 text-white",
+          progressBg: "bg-red-400",
+        };
+
+      case "EVENT_EXPIRED":
+        return {
+          title: "EVENT EXPIRED",
+          badgeBanner: "✕ ENTRY DENIED — EVENT HAS CONCLUDED",
+          badgePill: "DO NOT ADMIT",
+          subtitle: result.message || "This event has already taken place and has concluded.",
+          themeColor: "red",
+          headerBg: "bg-red-600",
+          headerBorder: "border-red-400",
+          headerText: "text-white",
+          cardBg: "bg-[#200b0f]",
+          cardBorder: "border-red-500",
+          iconBg: "bg-red-500/20 border border-red-400/40 text-red-400",
+          icon: <Ban className="size-16 sm:size-20 md:size-24 text-red-400 shrink-0" />,
+          buttonBg: "bg-red-600 hover:bg-red-500 active:bg-red-700 text-white",
+          progressBg: "bg-red-400",
+        };
+
+      case "UNSUPPORTED_GATE_EVENT":
+        return {
+          title: "UNSUPPORTED PASS",
+          badgeBanner: "✕ ENTRY DENIED — NOT A GATE PASS",
+          badgePill: "DO NOT ADMIT",
+          subtitle: result.message || "This registration does not use gate QR entry scanning.",
+          themeColor: "amber",
+          headerBg: "bg-amber-600",
+          headerBorder: "border-amber-400",
+          headerText: "text-black",
+          cardBg: "bg-[#241304]",
+          cardBorder: "border-amber-500",
+          iconBg: "bg-amber-500/20 border border-amber-400/40 text-amber-400",
+          icon: <ShieldAlert className="size-16 sm:size-20 md:size-24 text-amber-400 shrink-0" />,
+          buttonBg: "bg-amber-500 hover:bg-amber-400 active:bg-amber-600 text-black",
+          progressBg: "bg-amber-400",
         };
 
       case "INACTIVE":
