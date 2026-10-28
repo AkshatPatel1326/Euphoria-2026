@@ -4,6 +4,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent } from "@/components/ui/card";
+import { Progress } from "@/components/ui/progress";
 import { AdminPaginationControls } from "@/components/ui/pagination";
 import {
   Dialog,
@@ -36,13 +37,17 @@ import {
   Loader2,
   FileDown,
   ShieldCheck,
-  ChevronLeft,
-  ChevronRight,
   Info,
   Eye,
   QrCode,
+  History,
+  RotateCw,
+  Mail,
+  Clock,
+  Layers,
 } from "lucide-react";
 import { apiGet, apiPost } from "@/lib/api";
+import { getToken } from "@/lib/auth-store";
 import { toast } from "sonner";
 
 interface AdminSponsoredPassesTabProps {
@@ -85,33 +90,41 @@ interface ExcelValidationResult {
   }>;
 }
 
-interface SponsoredIssuanceResult {
+interface SponsoredJobSummary {
+  id: string;
+  status: "PENDING" | "PROCESSING" | "COMPLETED" | "COMPLETED_WITH_FAILURES" | "FAILED";
+  fileName: string;
   totalRows: number;
-  successfullyIssued: number;
-  failed: number;
-  duplicates: number;
-  issuedPasses: Array<{
-    rowNumber: number;
-    name: string;
-    email: string;
-    phone: string;
-    orderId: string;
-    ticketNumber: string;
-    qrStatus: "READY";
-    deliveryStatus: "SIMULATED" | "SENT" | "FAILED";
-  }>;
-  failedRows: Array<{
-    rowNumber: number;
-    name: string;
-    reason: string;
-  }>;
-  duplicateRows: Array<{
-    rowNumber: number;
-    name: string;
-    reason: string;
-    existingOrderId?: string;
-    existingTicketNumber?: string | null;
-  }>;
+  validRows: number;
+  invalidRows: number;
+  duplicateRows: number;
+  passesIssued: number;
+  passFailures: number;
+  emailsSent: number;
+  emailsAwaitingRetry: number;
+  emailsPermanentlyFailed: number;
+  createdAt: string;
+  startedAt?: string | null;
+  completedAt?: string | null;
+  lastError?: string | null;
+}
+
+interface SponsoredJobItemRecord {
+  id: string;
+  rowNumber: number;
+  name: string;
+  email: string;
+  contactNumber: string;
+  cleanPhone?: string | null;
+  validationStatus: "VALID" | "INVALID" | "DUPLICATE";
+  issuanceStatus: "PENDING" | "ISSUED" | "FAILED" | "DUPLICATE" | "INVALID";
+  passPurchaseId?: string | null;
+  passHolderId?: string | null;
+  orderId?: string | null;
+  ticketNumber?: string | null;
+  emailDeliveryStatus: "NOT_APPLICABLE" | "QUEUED" | "SENDING" | "SENT" | "RETRYING" | "FAILED";
+  emailAttempts: number;
+  lastError?: string | null;
 }
 
 export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProps) {
@@ -123,8 +136,8 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
     );
   }
 
-  // Active view: "upload" | "results" | "history"
-  const [activeSubView, setActiveSubView] = useState<"upload" | "results" | "history">("upload");
+  // Active view: "upload" | "job-progress" | "jobs-history" | "history"
+  const [activeSubView, setActiveSubView] = useState<"upload" | "job-progress" | "jobs-history" | "history">("upload");
 
   // File & Validation state
   const [fileName, setFileName] = useState<string | null>(null);
@@ -133,12 +146,29 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
   const [validationResult, setValidationResult] = useState<ExcelValidationResult | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // Issuance state
+  // Active Job state
+  const [currentJob, setCurrentJob] = useState<SponsoredJobSummary | null>(null);
   const [isConfirmOpen, setIsConfirmOpen] = useState(false);
-  const [isIssuing, setIsIssuing] = useState(false);
-  const [issuanceResult, setIssuanceResult] = useState<SponsoredIssuanceResult | null>(null);
+  const [isStartingJob, setIsStartingJob] = useState(false);
+  const [isResuming, setIsResuming] = useState(false);
+  const [isRetryingEmails, setIsRetryingEmails] = useState(false);
 
-  // History & Search state
+  // Job items pagination & filter
+  const [jobItemsData, setJobItemsData] = useState<{
+    items: SponsoredJobItemRecord[];
+    total: number;
+    totalPages: number;
+  }>({ items: [], total: 0, totalPages: 1 });
+  const [jobItemPage, setJobItemPage] = useState(1);
+  const [jobItemSearch, setJobItemSearch] = useState("");
+  const [jobItemStatusFilter, setJobItemStatusFilter] = useState("ALL");
+  const [isLoadingJobItems, setIsLoadingJobItems] = useState(false);
+
+  // Jobs history list
+  const [recentJobs, setRecentJobs] = useState<SponsoredJobSummary[]>([]);
+  const [isLoadingJobsList, setIsLoadingJobsList] = useState(false);
+
+  // Pass holders history & Search state
   const [historySearch, setHistorySearch] = useState("");
   const [historyPage, setHistoryPage] = useState(1);
   const [historyData, setHistoryData] = useState<{
@@ -167,6 +197,154 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
   const [viewQrDataUrl, setViewQrDataUrl] = useState<string | null>(null);
   const [isLoadingViewQr, setIsLoadingViewQr] = useState(false);
 
+  // Fetch job items
+  const fetchJobItems = useCallback(
+    async (jobId: string, page = 1, search = "", statusFilter = "ALL") => {
+      setIsLoadingJobItems(true);
+      try {
+        const q = new URLSearchParams();
+        q.set("page", String(page));
+        q.set("limit", "15");
+        if (search.trim()) q.set("search", search.trim());
+        if (statusFilter && statusFilter !== "ALL") q.set("status", statusFilter);
+
+        const res = await apiGet<{
+          status: string;
+          data: { items: SponsoredJobItemRecord[]; total: number; totalPages: number };
+        }>(`/api/admin/sponsored-passes/jobs/${jobId}/items?${q.toString()}`);
+
+        if (res.data) {
+          setJobItemsData(res.data);
+        }
+      } catch (err: any) {
+        toast.error(err.message || "Failed to load job items");
+      } finally {
+        setIsLoadingJobItems(false);
+      }
+    },
+    []
+  );
+
+  // Fetch jobs list
+  const fetchRecentJobs = useCallback(async () => {
+    setIsLoadingJobsList(true);
+    try {
+      const res = await apiGet<{ status: string; data: SponsoredJobSummary[] }>(
+        "/api/admin/sponsored-passes/jobs?limit=15"
+      );
+      if (res.data) {
+        setRecentJobs(res.data);
+      }
+    } catch {
+      // silent catch for background list update
+    } finally {
+      setIsLoadingJobsList(false);
+    }
+  }, []);
+
+  // Fetch pass holders history
+  const fetchHistory = useCallback(async () => {
+    setIsLoadingHistory(true);
+    try {
+      const queryParams = new URLSearchParams();
+      queryParams.set("page", String(historyPage));
+      queryParams.set("limit", "15");
+      if (historySearch.trim()) {
+        queryParams.set("search", historySearch.trim());
+      }
+
+      const res = await apiGet<{ status: string; data: any }>(
+        `/api/admin/sponsored-passes?${queryParams.toString()}`
+      );
+
+      if (res.data) {
+        setHistoryData(res.data);
+      }
+    } catch (err: any) {
+      toast.error(err.message || "Failed to load issued sponsored passes");
+    } finally {
+      setIsLoadingHistory(false);
+    }
+  }, [historyPage, historySearch]);
+
+  // Initial load check: if any job is currently active, load it automatically
+  useEffect(() => {
+    apiGet<{ status: string; data: SponsoredJobSummary[] }>("/api/admin/sponsored-passes/jobs?limit=5")
+      .then((res) => {
+        if (res.data && res.data.length > 0) {
+          setRecentJobs(res.data);
+          const activeJob = res.data.find(
+            (j) => j.status === "PROCESSING" || j.status === "PENDING"
+          );
+          if (activeJob) {
+            setCurrentJob(activeJob);
+            setActiveSubView("job-progress");
+          }
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  // Active Job Polling
+  useEffect(() => {
+    if (!currentJob || (currentJob.status !== "PROCESSING" && currentJob.status !== "PENDING")) {
+      return;
+    }
+
+    const interval = setInterval(async () => {
+      try {
+        const res = await apiGet<{ status: string; data: SponsoredJobSummary }>(
+          `/api/admin/sponsored-passes/jobs/${currentJob.id}`
+        );
+        if (res.data) {
+          const prevStatus = currentJob.status;
+          setCurrentJob(res.data);
+
+          if (res.data.status !== prevStatus) {
+            if (res.data.status === "COMPLETED") {
+              toast.success(`Job completed! All ${res.data.passesIssued} pass(es) issued successfully.`);
+              fetchRecentJobs();
+              fetchHistory();
+            } else if (res.data.status === "COMPLETED_WITH_FAILURES") {
+              toast.warning(`Job finished with warnings: ${res.data.passesIssued} issued, ${res.data.passFailures} failed.`);
+              fetchRecentJobs();
+              fetchHistory();
+            } else if (res.data.status === "FAILED") {
+              toast.error(`Job stopped with error: ${res.data.lastError || "Unknown failure"}`);
+              fetchRecentJobs();
+            }
+          }
+
+          // Refresh current page of items while running
+          fetchJobItems(res.data.id, jobItemPage, jobItemSearch, jobItemStatusFilter);
+        }
+      } catch {
+        // network jitter, continue polling
+      }
+    }, 1500);
+
+    return () => clearInterval(interval);
+  }, [currentJob?.id, currentJob?.status, jobItemPage, jobItemSearch, jobItemStatusFilter, fetchJobItems, fetchRecentJobs, fetchHistory]);
+
+  // When switching to job progress view or page/filter changes, fetch items
+  useEffect(() => {
+    if (activeSubView === "job-progress" && currentJob) {
+      fetchJobItems(currentJob.id, jobItemPage, jobItemSearch, jobItemStatusFilter);
+    }
+  }, [activeSubView, currentJob?.id, jobItemPage, jobItemSearch, jobItemStatusFilter, fetchJobItems]);
+
+  useEffect(() => {
+    if (activeSubView === "jobs-history") {
+      fetchRecentJobs();
+    }
+  }, [activeSubView, fetchRecentJobs]);
+
+  useEffect(() => {
+    if (activeSubView === "history") {
+      fetchHistory();
+    }
+  }, [activeSubView, fetchHistory]);
+
   // Download Sample Excel Template
   const handleDownloadSampleTemplate = () => {
     const wsData = [
@@ -188,7 +366,6 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
 
     setFileName(file.name);
     setValidationResult(null);
-    setIssuanceResult(null);
     setIsValidating(true);
 
     try {
@@ -207,17 +384,13 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
           if (res.data) {
             setValidationResult(res.data);
             if (res.data.missingColumns && res.data.missingColumns.length > 0) {
-              toast.error(
-                `Missing required columns: ${res.data.missingColumns.join(", ")}`
-              );
+              toast.error(`Missing required columns: ${res.data.missingColumns.join(", ")}`);
             } else if (res.data.invalidCount > 0) {
               toast.warning(
                 `Validation complete: ${res.data.validCount} valid, ${res.data.invalidCount} invalid, ${res.data.duplicateCount} duplicate`
               );
             } else if (res.data.duplicateCount > 0) {
-              toast.info(
-                `Validation complete: ${res.data.validCount} valid, ${res.data.duplicateCount} duplicate`
-              );
+              toast.info(`Validation complete: ${res.data.validCount} valid, ${res.data.duplicateCount} duplicate`);
             } else {
               toast.success(`Excel file valid: All ${res.data.validCount} rows are ready for issuance`);
             }
@@ -245,73 +418,145 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
     }
   };
 
-  // Confirm and Execute Issuance
+  // Confirm and Execute Bulk Issuance Job
   const handleConfirmIssuance = async () => {
-    if (!validationResult) return;
+    if (!validationResult || !validationResult.rows) return;
 
-    // Filter to valid rows that are not duplicates
-    const rowsToIssue = validationResult.rows
-      .filter((r) => r.status === "VALID")
-      .map((r) => ({
-        name: r.name,
-        email: r.email,
-        contactNumber: r.contactNumber,
-        rowNumber: r.rowNumber,
-      }));
-
-    if (rowsToIssue.length === 0) {
+    const validRows = validationResult.rows.filter((r) => r.status === "VALID");
+    if (validRows.length === 0) {
       toast.error("No valid non-duplicate rows available to issue.");
       setIsConfirmOpen(false);
       return;
     }
 
-    setIsIssuing(true);
+    setIsStartingJob(true);
     try {
-      const res = await apiPost<{ status: string; data: SponsoredIssuanceResult }>(
-        "/api/admin/sponsored-passes/issue",
-        { rows: rowsToIssue }
+      // 1. Create durable job with all parsed rows
+      const createRes = await apiPost<{ status: string; data: SponsoredJobSummary }>(
+        "/api/admin/sponsored-passes/jobs/create",
+        {
+          fileName: fileName || "sponsored_passes.xlsx",
+          fileBase64: fileBase64,
+          rows: validationResult.rows,
+        }
       );
 
-      if (res.data) {
-        setIssuanceResult(res.data);
-        setIsConfirmOpen(false);
-        setActiveSubView("results");
-        toast.success(
-          `Successfully issued ${res.data.successfullyIssued} sponsored pass(es)!`
-        );
-        fetchHistory(); // Refresh history table
-      }
+      const job = createRes.data;
+      setCurrentJob(job);
+      setIsConfirmOpen(false);
+
+      // 2. Start asynchronous batch issuance & email queue worker
+      await apiPost(`/api/admin/sponsored-passes/jobs/${job.id}/start`);
+
+      // 3. Switch to live tracking
+      setActiveSubView("job-progress");
+      setJobItemPage(1);
+      setJobItemSearch("");
+      setJobItemStatusFilter("ALL");
+      toast.success("Durable bulk job started. Passes and email queue are processing safely in the background.");
+      fetchRecentJobs();
     } catch (err: any) {
-      toast.error(err.message || "Failed to issue sponsored passes");
+      toast.error(err.message || "Failed to start bulk processing job");
     } finally {
-      setIsIssuing(false);
+      setIsStartingJob(false);
     }
   };
 
-  // Fetch History of Issued Passes
-  const fetchHistory = useCallback(async () => {
-    setIsLoadingHistory(true);
+  // Resume Incomplete Job
+  const handleResumeJob = async (jobId: string) => {
+    setIsResuming(true);
     try {
-      const queryParams = new URLSearchParams();
-      queryParams.set("page", String(historyPage));
-      queryParams.set("limit", "15");
-      if (historySearch.trim()) {
-        queryParams.set("search", historySearch.trim());
-      }
-
-      const res = await apiGet<{ status: string; data: any }>(
-        `/api/admin/sponsored-passes?${queryParams.toString()}`
+      await apiPost(`/api/admin/sponsored-passes/jobs/${jobId}/resume`);
+      toast.success("Resuming incomplete job processing in background...");
+      const res = await apiGet<{ status: string; data: SponsoredJobSummary }>(
+        `/api/admin/sponsored-passes/jobs/${jobId}`
       );
-
-      if (res.data) {
-        setHistoryData(res.data);
-      }
+      if (res.data) setCurrentJob(res.data);
+      fetchRecentJobs();
     } catch (err: any) {
-      toast.error(err.message || "Failed to load issued sponsored passes");
+      toast.error(err.message || "Failed to resume job");
     } finally {
-      setIsLoadingHistory(false);
+      setIsResuming(false);
     }
-  }, [historyPage, historySearch]);
+  };
+
+  // Retry Failed Emails
+  const handleRetryEmails = async (jobId: string) => {
+    setIsRetryingEmails(true);
+    try {
+      const res = await apiPost<{ status: string; message: string; count: number }>(
+        `/api/admin/sponsored-passes/jobs/${jobId}/retry-emails`
+      );
+      toast.success(res.message || `Queued ${res.count || 0} failed email(s) for retry`);
+      const updated = await apiGet<{ status: string; data: SponsoredJobSummary }>(
+        `/api/admin/sponsored-passes/jobs/${jobId}`
+      );
+      if (updated.data) setCurrentJob(updated.data);
+      fetchJobItems(jobId, jobItemPage, jobItemSearch, jobItemStatusFilter);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to retry emails");
+    } finally {
+      setIsRetryingEmails(false);
+    }
+  };
+
+  // Download Job Failures & Review File
+  const handleDownloadFailures = async (jobId: string) => {
+    try {
+      const token = getToken("admin");
+      const rawBaseUrl = (import.meta.env.VITE_API_URL || "").trim().replace(/\/+$/, "").replace(/\/api$/, "");
+      const res = await fetch(`${rawBaseUrl}/api/admin/sponsored-passes/jobs/${jobId}/export-failures`, {
+        headers: {
+          Authorization: token ? `Bearer ${token}` : "",
+        },
+      });
+      if (!res.ok) throw new Error("Failed to export failure file");
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `Sponsored_Pass_Failures_${jobId.substring(0, 8)}.xlsx`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.URL.revokeObjectURL(url);
+      toast.success("Downloaded failure and review Excel file");
+    } catch (err: any) {
+      toast.error(err.message || "Failed to download failure file");
+    }
+  };
+
+  // Export Results to CSV
+  const handleExportJobCsv = () => {
+    if (!jobItemsData.items || jobItemsData.items.length === 0) {
+      toast.error("No job items to export");
+      return;
+    }
+
+    const headers = ["Row", "Name", "Email", "Phone", "Order ID", "Ticket Number", "Issuance Status", "Email Delivery Status", "Attempts", "Notes"];
+    const rows = jobItemsData.items.map((p) => [
+      p.rowNumber,
+      `"${(p.name || "").replace(/"/g, '""')}"`,
+      `"${(p.email || "").replace(/"/g, '""')}"`,
+      `"${p.cleanPhone || p.contactNumber || ""}"`,
+      p.orderId || "",
+      p.ticketNumber || "",
+      p.issuanceStatus,
+      p.emailDeliveryStatus,
+      p.emailAttempts,
+      `"${(p.lastError || "").replace(/"/g, '""')}"`,
+    ]);
+
+    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map((e) => e.join(","))].join("\n");
+    const encodedUri = encodeURI(csvContent);
+    const link = document.createElement("a");
+    link.setAttribute("href", encodedUri);
+    link.setAttribute("download", `Sponsored_Pass_Job_${currentJob?.id.substring(0, 8) || "export"}_${Date.now()}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    toast.success("Exported job items to CSV");
+  };
 
   // View QR for a sponsored pass holder
   const handleViewQr = async (holder: {
@@ -338,47 +583,24 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
 
   // Download QR as PNG
   const handleDownloadQr = (dataUrl: string, ticketNumber: string | null, orderId: string) => {
-    const filename = ticketNumber
-      ? `${ticketNumber}-QR.png`
-      : `${orderId}-QR.png`;
+    const filename = ticketNumber ? `${ticketNumber}-QR.png` : `${orderId}-QR.png`;
     const link = document.createElement("a");
     link.href = dataUrl;
     link.download = filename;
     link.click();
   };
 
-  useEffect(() => {
-    if (activeSubView === "history") {
-      fetchHistory();
-    }
-  }, [activeSubView, fetchHistory]);
+  // Calculations for Job Progress
+  const passProgressPct = currentJob && currentJob.validRows > 0
+    ? Math.min(100, Math.round((currentJob.passesIssued / currentJob.validRows) * 100))
+    : 0;
 
-  // Export Results to CSV
-  const handleExportResultsCsv = () => {
-    if (!issuanceResult) return;
-
-    const headers = ["Row", "Name", "Email", "Phone", "Order ID", "Ticket Number", "QR Status", "Delivery Status"];
-    const rows = issuanceResult.issuedPasses.map((p) => [
-      p.rowNumber,
-      `"${p.name.replace(/"/g, '""')}"`,
-      `"${p.email.replace(/"/g, '""')}"`,
-      `"${p.phone}"`,
-      p.orderId,
-      p.ticketNumber,
-      p.qrStatus,
-      p.deliveryStatus,
-    ]);
-
-    const csvContent = "data:text/csv;charset=utf-8," + [headers.join(","), ...rows.map((e) => e.join(","))].join("\n");
-    const encodedUri = encodeURI(csvContent);
-    const link = document.createElement("a");
-    link.setAttribute("href", encodedUri);
-    link.setAttribute("download", `Euphoria_Sponsored_Passes_${Date.now()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    toast.success("Exported results to CSV");
-  };
+  const emailProcessedCount = currentJob
+    ? currentJob.emailsSent + currentJob.emailsPermanentlyFailed
+    : 0;
+  const emailProgressPct = currentJob && currentJob.passesIssued > 0
+    ? Math.min(100, Math.round((emailProcessedCount / currentJob.passesIssued) * 100))
+    : 0;
 
   return (
     <div className="space-y-6">
@@ -395,12 +617,12 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
           </div>
           <p className="text-sm text-white/60 max-w-2xl">
             Issue official Festival Passes to sponsors, partners, and barter companies using Excel. Unique Order IDs (
-            <code className="text-amber-300 font-mono text-xs">EUPH-2026-BTR-XXXXXX</code>), ticket numbers, and secure QR identities are generated internally.
+            <code className="text-amber-300 font-mono text-xs">EUPH-2026-BTR-XXXXXX</code>), ticket numbers, and secure QR identities are generated with crash-resilient background processing.
           </p>
         </div>
 
         {/* View Switcher Buttons */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant={activeSubView === "upload" ? "default" : "outline"}
             size="sm"
@@ -411,17 +633,41 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
             Issue Passes
           </Button>
 
-          {issuanceResult && (
+          {currentJob && (
             <Button
-              variant={activeSubView === "results" ? "default" : "outline"}
+              variant={activeSubView === "job-progress" ? "default" : "outline"}
               size="sm"
-              onClick={() => setActiveSubView("results")}
-              className={activeSubView === "results" ? "bg-emerald-500 text-black font-semibold hover:bg-emerald-400" : "border-white/10 text-white/70"}
+              onClick={() => setActiveSubView("job-progress")}
+              className={
+                activeSubView === "job-progress"
+                  ? currentJob.status === "PROCESSING" || currentJob.status === "PENDING"
+                    ? "bg-amber-500 text-black font-semibold hover:bg-amber-400"
+                    : currentJob.status === "COMPLETED"
+                    ? "bg-emerald-500 text-black font-semibold hover:bg-emerald-400"
+                    : "bg-rose-500 text-white font-semibold hover:bg-rose-400"
+                  : "border-white/10 text-white/70"
+              }
             >
-              <CheckCircle2 className="size-3.5 mr-1.5" />
-              Latest Results
+              {currentJob.status === "PROCESSING" || currentJob.status === "PENDING" ? (
+                <RotateCw className="size-3.5 mr-1.5 animate-spin" />
+              ) : currentJob.status === "COMPLETED" ? (
+                <CheckCircle2 className="size-3.5 mr-1.5" />
+              ) : (
+                <AlertTriangle className="size-3.5 mr-1.5" />
+              )}
+              Active Job
             </Button>
           )}
+
+          <Button
+            variant={activeSubView === "jobs-history" ? "default" : "outline"}
+            size="sm"
+            onClick={() => setActiveSubView("jobs-history")}
+            className={activeSubView === "jobs-history" ? "bg-white/20 text-white font-semibold" : "border-white/10 text-white/70"}
+          >
+            <History className="size-3.5 mr-1.5" />
+            Bulk Jobs
+          </Button>
 
           <Button
             variant={activeSubView === "history" ? "default" : "outline"}
@@ -430,7 +676,7 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
             className={activeSubView === "history" ? "bg-white/20 text-white font-semibold" : "border-white/10 text-white/70"}
           >
             <ShieldCheck className="size-3.5 mr-1.5" />
-            Issued Passes
+            All Issued Passes
           </Button>
         </div>
       </div>
@@ -478,7 +724,7 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
                   {fileName ? fileName : "Choose or drag and drop your Excel file here"}
                 </h4>
                 <p className="text-xs text-white/50 max-w-sm mb-4">
-                  File will be strictly validated for formatting, contact numbers, and duplicates before any pass is created.
+                  File will be strictly validated for formatting, contact numbers, and duplicates before pass creation begins.
                 </p>
 
                 {fileName ? (
@@ -531,7 +777,7 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
                   {/* Issuance Action Button */}
                   <Button
                     onClick={() => setIsConfirmOpen(true)}
-                    disabled={validationResult.validCount === 0 || isIssuing}
+                    disabled={validationResult.validCount === 0 || isStartingJob}
                     className="bg-emerald-500 hover:bg-emerald-400 text-black font-bold shadow-lg shadow-emerald-500/20 text-xs px-4"
                   >
                     <CheckCircle2 className="size-4 mr-1.5" />
@@ -671,27 +917,92 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
         </div>
       )}
 
-      {/* SUBVIEW 2: LATEST ISSUANCE RESULTS */}
-      {activeSubView === "results" && issuanceResult && (
+      {/* SUBVIEW 2: ACTIVE JOB PROGRESS & RECOVERY */}
+      {activeSubView === "job-progress" && currentJob && (
         <Card className="border-white/10 bg-black/40 backdrop-blur-md">
           <CardContent className="p-6 space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
-                <h3 className="text-lg font-bold text-white">Sponsored Pass Issuance Results</h3>
-                <p className="text-xs text-white/50 mt-1">
-                  Passes have been created with confirmed status and unique QR credentials.
+            {/* Header & Status */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-white/10">
+              <div className="space-y-1">
+                <div className="flex items-center gap-2">
+                  <h3 className="text-lg font-bold text-white">Bulk Processing Job</h3>
+                  <Badge
+                    variant="outline"
+                    className={
+                      currentJob.status === "PROCESSING" || currentJob.status === "PENDING"
+                        ? "bg-amber-500/10 border-amber-500/30 text-amber-300"
+                        : currentJob.status === "COMPLETED"
+                        ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                        : currentJob.status === "COMPLETED_WITH_FAILURES"
+                        ? "bg-orange-500/10 border-orange-500/30 text-orange-300"
+                        : "bg-rose-500/10 border-rose-500/30 text-rose-300"
+                    }
+                  >
+                    {currentJob.status === "PROCESSING" && (
+                      <RotateCw className="size-3 mr-1 animate-spin" />
+                    )}
+                    {currentJob.status}
+                  </Badge>
+                </div>
+                <p className="text-xs text-white/50">
+                  File: <span className="text-white font-medium">{currentJob.fileName}</span> &bull; Job ID:{" "}
+                  <code className="text-amber-300 font-mono text-[11px]">{currentJob.id}</code>
                 </p>
               </div>
 
-              <div className="flex items-center gap-2">
+              {/* Action Toolbar */}
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Resume button if failed or interrupted */}
+                {(currentJob.status === "FAILED" || (currentJob.passesIssued < currentJob.validRows && currentJob.status !== "PROCESSING")) && (
+                  <Button
+                    onClick={() => handleResumeJob(currentJob.id)}
+                    disabled={isResuming}
+                    size="sm"
+                    className="bg-amber-500 hover:bg-amber-400 text-black font-semibold text-xs"
+                  >
+                    {isResuming ? <Loader2 className="size-3 mr-1.5 animate-spin" /> : <RotateCw className="size-3.5 mr-1.5" />}
+                    Resume Processing
+                  </Button>
+                )}
+
+                {/* Retry emails button */}
+                {(currentJob.emailsPermanentlyFailed > 0 || currentJob.emailsAwaitingRetry > 0) && (
+                  <Button
+                    onClick={() => handleRetryEmails(currentJob.id)}
+                    disabled={isRetryingEmails}
+                    size="sm"
+                    variant="outline"
+                    className="border-amber-500/30 text-amber-300 hover:bg-amber-500/10 text-xs"
+                  >
+                    {isRetryingEmails ? <Loader2 className="size-3 mr-1.5 animate-spin" /> : <Mail className="size-3.5 mr-1.5" />}
+                    Retry Failed Emails ({currentJob.emailsPermanentlyFailed + currentJob.emailsAwaitingRetry})
+                  </Button>
+                )}
+
+                {/* Download failures / review workbook */}
+                {(currentJob.passFailures > 0 || currentJob.emailsPermanentlyFailed > 0 || currentJob.invalidRows > 0 || currentJob.duplicateRows > 0) && (
+                  <Button
+                    onClick={() => handleDownloadFailures(currentJob.id)}
+                    size="sm"
+                    variant="outline"
+                    className="border-rose-500/30 text-rose-300 hover:bg-rose-500/10 text-xs"
+                  >
+                    <Download className="size-3.5 mr-1.5" />
+                    Download Review File (.xlsx)
+                  </Button>
+                )}
+
+                {/* Export CSV */}
                 <Button
-                  onClick={handleExportResultsCsv}
+                  onClick={handleExportJobCsv}
                   size="sm"
-                  className="bg-amber-500 hover:bg-amber-400 text-black font-semibold text-xs"
+                  variant="outline"
+                  className="border-white/10 text-white/70 hover:text-white text-xs"
                 >
                   <Download className="size-3.5 mr-1.5" />
-                  Download Results CSV
+                  Export Items CSV
                 </Button>
+
                 <Button
                   onClick={() => {
                     handleResetFile();
@@ -701,119 +1012,402 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
                   size="sm"
                   className="border-white/10 text-white/70 hover:text-white text-xs"
                 >
-                  Issue More Passes
+                  New Upload
                 </Button>
               </div>
             </div>
 
-            {/* Results Counters */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div className="p-4 rounded-xl bg-white/[0.03] border border-white/10">
-                <span className="text-xs text-white/50 block font-medium">Total Processed</span>
-                <span className="text-2xl font-bold text-white mt-1 block">
-                  {issuanceResult.totalRows}
-                </span>
+            {/* Dual Progress Bars */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4 p-4 rounded-xl bg-white/[0.02] border border-white/10">
+              {/* Pass Creation Progress */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-white/70 font-medium flex items-center gap-1.5">
+                    <ShieldCheck className="size-4 text-emerald-400" />
+                    Pass Issuance
+                  </span>
+                  <span className="font-mono text-emerald-400 font-bold">
+                    {currentJob.passesIssued} / {currentJob.validRows} ({passProgressPct}%)
+                  </span>
+                </div>
+                <Progress value={passProgressPct} className="h-2.5 bg-white/10" />
+                <p className="text-[11px] text-white/40">
+                  {currentJob.passesIssued === currentJob.validRows
+                    ? "All eligible passes committed to database."
+                    : "Processing bounded batches of 25 recipients inside transactional boundaries."}
+                </p>
               </div>
 
-              <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/20">
-                <span className="text-xs text-emerald-400 block font-medium">Successfully Issued</span>
-                <span className="text-2xl font-bold text-emerald-300 mt-1 block">
-                  {issuanceResult.successfullyIssued}
-                </span>
-              </div>
-
-              <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/20">
-                <span className="text-xs text-rose-400 block font-medium">Failed</span>
-                <span className="text-2xl font-bold text-rose-300 mt-1 block">
-                  {issuanceResult.failed}
-                </span>
-              </div>
-
-              <div className="p-4 rounded-xl bg-amber-500/10 border border-amber-500/20">
-                <span className="text-xs text-amber-400 block font-medium">Duplicates Skipped</span>
-                <span className="text-2xl font-bold text-amber-300 mt-1 block">
-                  {issuanceResult.duplicates}
-                </span>
+              {/* Email Queue Progress */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-white/70 font-medium flex items-center gap-1.5">
+                    <Mail className="size-4 text-amber-400" />
+                    Email Delivery Queue
+                  </span>
+                  <span className="font-mono text-amber-400 font-bold">
+                    {currentJob.emailsSent} Sent &bull; {currentJob.emailsPermanentlyFailed} Failed ({emailProgressPct}%)
+                  </span>
+                </div>
+                <Progress value={emailProgressPct} className="h-2.5 bg-white/10" />
+                <p className="text-[11px] text-white/40">
+                  {currentJob.emailsAwaitingRetry > 0
+                    ? `${currentJob.emailsAwaitingRetry} email(s) awaiting retry with exponential backoff.`
+                    : "Decoupled delivery worker respects provider rate limits."}
+                </p>
               </div>
             </div>
 
-            {/* Table of Issued Passes */}
-            <div className="space-y-3">
-              <h4 className="text-sm font-semibold text-white">Issued Passes ({issuanceResult.issuedPasses.length})</h4>
+            {/* Metrics Counters */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+              <div className="p-3 rounded-xl bg-white/[0.03] border border-white/10">
+                <span className="text-[11px] text-white/50 block font-medium">Total Rows</span>
+                <span className="text-xl font-bold text-white mt-0.5 block">{currentJob.totalRows}</span>
+              </div>
+
+              <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20">
+                <span className="text-[11px] text-emerald-400 block font-medium">Passes Issued</span>
+                <span className="text-xl font-bold text-emerald-300 mt-0.5 block">{currentJob.passesIssued}</span>
+              </div>
+
+              <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20">
+                <span className="text-[11px] text-rose-400 block font-medium">Issuance Failures</span>
+                <span className="text-xl font-bold text-rose-300 mt-0.5 block">{currentJob.passFailures}</span>
+              </div>
+
+              <div className="p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/20">
+                <span className="text-[11px] text-cyan-400 block font-medium">Emails Sent</span>
+                <span className="text-xl font-bold text-cyan-300 mt-0.5 block">{currentJob.emailsSent}</span>
+              </div>
+
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20">
+                <span className="text-[11px] text-amber-400 block font-medium">Emails Retrying</span>
+                <span className="text-xl font-bold text-amber-300 mt-0.5 block">{currentJob.emailsAwaitingRetry}</span>
+              </div>
+
+              <div className="p-3 rounded-xl bg-purple-500/10 border border-purple-500/20">
+                <span className="text-[11px] text-purple-400 block font-medium">Emails Failed</span>
+                <span className="text-xl font-bold text-purple-300 mt-0.5 block">{currentJob.emailsPermanentlyFailed}</span>
+              </div>
+            </div>
+
+            {/* Error Banner if any */}
+            {currentJob.lastError && (
+              <div className="p-3.5 rounded-lg bg-rose-500/10 border border-rose-500/20 flex items-start gap-2.5 text-xs text-rose-300">
+                <AlertTriangle className="size-4 shrink-0 text-rose-400 mt-0.5" />
+                <div>
+                  <span className="font-semibold block">Job Warning / Error</span>
+                  <span>{currentJob.lastError}</span>
+                </div>
+              </div>
+            )}
+
+            {/* Job Items Table Header & Filter */}
+            <div className="space-y-3 pt-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <h4 className="text-sm font-semibold text-white flex items-center gap-2">
+                  <Layers className="size-4 text-amber-400" />
+                  Job Recipients ({jobItemsData.total})
+                </h4>
+
+                <div className="flex items-center gap-2">
+                  {/* Status Filter */}
+                  <select
+                    value={jobItemStatusFilter}
+                    onChange={(e) => {
+                      setJobItemStatusFilter(e.target.value);
+                      setJobItemPage(1);
+                    }}
+                    className="bg-neutral-900 border border-white/10 rounded-md px-2.5 py-1.5 text-xs text-white"
+                  >
+                    <option value="ALL">All Statuses</option>
+                    <option value="ISSUED">Issued Only</option>
+                    <option value="PENDING">Pending Only</option>
+                    <option value="FAILED">Failed Issuance</option>
+                    <option value="DUPLICATE">Duplicates</option>
+                    <option value="INVALID">Invalid Rows</option>
+                  </select>
+
+                  {/* Search */}
+                  <div className="relative w-48 sm:w-60">
+                    <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 size-3 text-white/40" />
+                    <Input
+                      value={jobItemSearch}
+                      onChange={(e) => {
+                        setJobItemSearch(e.target.value);
+                        setJobItemPage(1);
+                      }}
+                      placeholder="Search recipient..."
+                      className="pl-8 h-8 bg-white/[0.03] border-white/10 text-xs text-white"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* Items Table */}
               <div className="rounded-xl border border-white/10 overflow-hidden">
-                <div className="max-h-[350px] overflow-y-auto">
-                  <Table>
-                    <TableHeader className="bg-white/[0.02] sticky top-0 backdrop-blur-md">
-                      <TableRow className="border-white/10">
-                        <TableHead className="text-white/60 text-xs">Name</TableHead>
-                        <TableHead className="text-white/60 text-xs">Email</TableHead>
-                        <TableHead className="text-white/60 text-xs">Order ID</TableHead>
-                        <TableHead className="text-white/60 text-xs">Ticket Number</TableHead>
-                        <TableHead className="text-white/60 text-xs">QR Status</TableHead>
-                        <TableHead className="text-white/60 text-xs">Email Delivery</TableHead>
+                <Table>
+                  <TableHeader className="bg-white/[0.02]">
+                    <TableRow className="border-white/10">
+                      <TableHead className="text-white/60 text-xs w-14">Row</TableHead>
+                      <TableHead className="text-white/60 text-xs">Name</TableHead>
+                      <TableHead className="text-white/60 text-xs">Email</TableHead>
+                      <TableHead className="text-white/60 text-xs">Order ID</TableHead>
+                      <TableHead className="text-white/60 text-xs">Ticket #</TableHead>
+                      <TableHead className="text-white/60 text-xs">Issuance</TableHead>
+                      <TableHead className="text-white/60 text-xs">Email Status</TableHead>
+                      <TableHead className="text-white/60 text-xs">Notes / Error</TableHead>
+                      <TableHead className="text-white/60 text-xs text-right pr-3">QR</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {isLoadingJobItems ? (
+                      <TableRow>
+                        <TableCell colSpan={9} className="text-center py-8 text-white/50 text-xs">
+                          <Loader2 className="size-4 animate-spin inline-block mr-2" />
+                          Loading recipients...
+                        </TableCell>
                       </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {issuanceResult.issuedPasses.map((p) => (
-                        <TableRow key={p.orderId} className="border-white/5 hover:bg-white/[0.02] text-xs">
-                          <TableCell className="font-medium text-white">{p.name}</TableCell>
-                          <TableCell className="text-white/70">{p.email}</TableCell>
+                    ) : jobItemsData.items.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={9} className="text-center py-8 text-white/50 text-xs">
+                          No recipients match your filter criteria.
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      jobItemsData.items.map((item) => (
+                        <TableRow key={item.id} className="border-white/5 hover:bg-white/[0.02] text-xs">
+                          <TableCell className="font-mono text-white/50">#{item.rowNumber}</TableCell>
+                          <TableCell className="font-medium text-white">{item.name}</TableCell>
+                          <TableCell className="text-white/70">{item.email}</TableCell>
                           <TableCell>
-                            <div className="flex items-center gap-1.5 font-mono text-amber-300">
-                              <span>{p.orderId}</span>
-                              <button
-                                onClick={() => copyToClipboard(p.orderId, p.orderId)}
-                                className="text-white/30 hover:text-white transition-colors"
-                              >
-                                {copiedId === p.orderId ? <Check className="size-3 text-emerald-400" /> : <Copy className="size-3" />}
-                              </button>
-                            </div>
+                            {item.orderId ? (
+                              <div className="flex items-center gap-1 font-mono text-amber-300">
+                                <span>{item.orderId}</span>
+                                <button
+                                  onClick={() => copyToClipboard(item.orderId!, item.orderId!)}
+                                  className="text-white/30 hover:text-white"
+                                >
+                                  {copiedId === item.orderId ? <Check className="size-3 text-emerald-400" /> : <Copy className="size-3" />}
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-white/30 font-mono">—</span>
+                            )}
                           </TableCell>
-                          <TableCell className="font-mono text-white/80">{p.ticketNumber}</TableCell>
+                          <TableCell className="font-mono text-white/80">{item.ticketNumber || "—"}</TableCell>
                           <TableCell>
-                            <Badge variant="outline" className="bg-emerald-500/10 border-emerald-500/30 text-emerald-400">
-                              READY
+                            <Badge
+                              variant="outline"
+                              className={
+                                item.issuanceStatus === "ISSUED"
+                                  ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
+                                  : item.issuanceStatus === "PENDING"
+                                  ? "bg-white/[0.05] border-white/10 text-white/60"
+                                  : item.issuanceStatus === "DUPLICATE"
+                                  ? "bg-amber-500/10 border-amber-500/30 text-amber-400"
+                                  : "bg-rose-500/10 border-rose-500/30 text-rose-400"
+                              }
+                            >
+                              {item.issuanceStatus}
                             </Badge>
                           </TableCell>
                           <TableCell>
                             <Badge
                               variant="outline"
                               className={
-                                p.deliveryStatus === "SENT"
+                                item.emailDeliveryStatus === "SENT"
                                   ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
-                                  : "bg-purple-500/10 border-purple-500/30 text-purple-300"
+                                  : item.emailDeliveryStatus === "RETRYING"
+                                  ? "bg-amber-500/10 border-amber-500/30 text-amber-400"
+                                  : item.emailDeliveryStatus === "FAILED"
+                                  ? "bg-rose-500/10 border-rose-500/30 text-rose-400"
+                                  : item.emailDeliveryStatus === "QUEUED" || item.emailDeliveryStatus === "SENDING"
+                                  ? "bg-cyan-500/10 border-cyan-500/30 text-cyan-400"
+                                  : "bg-white/[0.05] border-white/10 text-white/40"
                               }
                             >
-                              {p.deliveryStatus === "SIMULATED" ? "SIMULATED (DEV)" : p.deliveryStatus}
+                              {item.emailDeliveryStatus}
                             </Badge>
                           </TableCell>
+                          <TableCell className="max-w-[200px] truncate text-[11px] text-white/60">
+                            {item.lastError || "—"}
+                          </TableCell>
+                          <TableCell className="text-right pr-3">
+                            {item.passHolderId ? (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() =>
+                                  handleViewQr({
+                                    id: item.passHolderId!,
+                                    fullName: item.name,
+                                    ticketNumber: item.ticketNumber || null,
+                                    orderId: item.orderId || "",
+                                  })
+                                }
+                                className="h-6 px-2 text-[11px] text-cyan-400 hover:text-cyan-300 hover:bg-cyan-500/10"
+                                title="View QR"
+                              >
+                                <Eye className="size-3 mr-1" />
+                                QR
+                              </Button>
+                            ) : (
+                              <span className="text-white/20 text-[11px]">—</span>
+                            )}
+                          </TableCell>
                         </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
               </div>
-            </div>
 
-            {/* Skipped / Duplicate Rows if any */}
-            {issuanceResult.duplicateRows.length > 0 && (
-              <div className="space-y-3">
-                <h4 className="text-sm font-semibold text-amber-300">Skipped Duplicates ({issuanceResult.duplicateRows.length})</h4>
-                <div className="rounded-xl border border-amber-500/20 bg-amber-500/[0.02] p-4 text-xs space-y-2">
-                  {issuanceResult.duplicateRows.map((d, i) => (
-                    <div key={i} className="flex items-center justify-between text-white/70">
-                      <span>Row #{d.rowNumber}: <strong className="text-white">{d.name}</strong></span>
-                      <span className="text-amber-400 font-mono">{d.reason}</span>
-                    </div>
-                  ))}
+              {/* Items Pagination */}
+              {jobItemsData.totalPages > 1 && (
+                <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-2 text-xs text-white/50">
+                  <span>
+                    Showing page {jobItemPage} of {jobItemsData.totalPages} ({jobItemsData.total} items)
+                  </span>
+                  <AdminPaginationControls
+                    currentPage={jobItemPage}
+                    totalPages={jobItemsData.totalPages}
+                    onPageChange={setJobItemPage}
+                    isLoading={isLoadingJobItems}
+                    prevLabel="Prev"
+                    nextLabel="Next"
+                  />
                 </div>
-              </div>
-            )}
+              )}
+            </div>
           </CardContent>
         </Card>
       )}
 
-      {/* SUBVIEW 3: HISTORICAL ISSUED PASSES */}
+      {/* SUBVIEW 3: BULK JOBS HISTORY */}
+      {activeSubView === "jobs-history" && (
+        <Card className="border-white/10 bg-black/40 backdrop-blur-md">
+          <CardContent className="p-6 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h3 className="text-base font-semibold text-white">Bulk Processing History</h3>
+                <p className="text-xs text-white/50 mt-1">
+                  All past and active Sponsored & Barter bulk jobs tracked with full crash recovery.
+                </p>
+              </div>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={fetchRecentJobs}
+                className="border-white/10 text-white/70 hover:text-white text-xs"
+              >
+                <RefreshCw className="size-3.5 mr-1.5" />
+                Refresh Jobs
+              </Button>
+            </div>
+
+            <div className="rounded-xl border border-white/10 overflow-hidden">
+              <Table>
+                <TableHeader className="bg-white/[0.02]">
+                  <TableRow className="border-white/10">
+                    <TableHead className="text-white/60 text-xs">Job ID / File</TableHead>
+                    <TableHead className="text-white/60 text-xs">Status</TableHead>
+                    <TableHead className="text-white/60 text-xs">Total Rows</TableHead>
+                    <TableHead className="text-white/60 text-xs">Passes Issued</TableHead>
+                    <TableHead className="text-white/60 text-xs">Emails Sent / Failed</TableHead>
+                    <TableHead className="text-white/60 text-xs">Created At</TableHead>
+                    <TableHead className="text-white/60 text-xs text-right pr-3">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {isLoadingJobsList ? (
+                    <TableRow>
+                      <TableCell colSpan={7} className="text-center py-8 text-white/50 text-xs">
+                        <Loader2 className="size-4 animate-spin inline-block mr-2" />
+                        Loading bulk jobs...
+                      </TableCell>
+                    </TableRow>
+                  ) : recentJobs.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={7} className="text-center py-8 text-white/50 text-xs">
+                        No bulk processing jobs recorded yet.
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    recentJobs.map((job) => (
+                      <TableRow key={job.id} className="border-white/5 hover:bg-white/[0.02] text-xs">
+                        <TableCell>
+                          <div className="space-y-0.5">
+                            <span className="font-medium text-white block">{job.fileName}</span>
+                            <span className="font-mono text-[11px] text-amber-300 block">{job.id.substring(0, 18)}...</span>
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <Badge
+                            variant="outline"
+                            className={
+                              job.status === "PROCESSING" || job.status === "PENDING"
+                                ? "bg-amber-500/10 border-amber-500/30 text-amber-300"
+                                : job.status === "COMPLETED"
+                                ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                                : job.status === "COMPLETED_WITH_FAILURES"
+                                ? "bg-orange-500/10 border-orange-500/30 text-orange-300"
+                                : "bg-rose-500/10 border-rose-500/30 text-rose-300"
+                            }
+                          >
+                            {job.status}
+                          </Badge>
+                        </TableCell>
+                        <TableCell className="font-mono text-white/80">{job.totalRows}</TableCell>
+                        <TableCell className="font-mono text-emerald-400 font-semibold">{job.passesIssued}</TableCell>
+                        <TableCell className="font-mono text-xs">
+                          <span className="text-cyan-400">{job.emailsSent}</span>
+                          <span className="text-white/40"> / </span>
+                          <span className={job.emailsPermanentlyFailed > 0 ? "text-rose-400 font-bold" : "text-white/40"}>
+                            {job.emailsPermanentlyFailed}
+                          </span>
+                        </TableCell>
+                        <TableCell className="text-white/50">{new Date(job.createdAt).toLocaleString()}</TableCell>
+                        <TableCell className="text-right pr-3">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() => {
+                                setCurrentJob(job);
+                                setActiveSubView("job-progress");
+                              }}
+                              className="h-7 px-2.5 text-xs text-amber-400 hover:text-amber-300 hover:bg-amber-500/10"
+                            >
+                              Inspect
+                            </Button>
+                            {(job.passFailures > 0 || job.emailsPermanentlyFailed > 0 || job.invalidRows > 0 || job.duplicateRows > 0) && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => handleDownloadFailures(job.id)}
+                                className="h-7 px-2 text-xs text-rose-400 hover:text-rose-300 hover:bg-rose-500/10"
+                                title="Download failure workbook"
+                              >
+                                <Download className="size-3" />
+                              </Button>
+                            )}
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {/* SUBVIEW 4: ALL ISSUED PASSES IN DATABASE */}
       {activeSubView === "history" && (
         <Card className="border-white/10 bg-black/40 backdrop-blur-md">
           <CardContent className="p-6 space-y-4">
@@ -1027,10 +1621,10 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
           <DialogHeader>
             <DialogTitle className="text-lg font-bold text-white flex items-center gap-2">
               <ShieldCheck className="size-5 text-emerald-400" />
-              Confirm Pass Issuance
+              Confirm Bulk Pass Issuance
             </DialogTitle>
             <DialogDescription className="text-xs text-white/60">
-              You are about to issue official Festival Passes to {validationResult?.validCount} recipient(s).
+              You are about to start a durable bulk issuance job for {validationResult?.validCount} recipient(s).
             </DialogDescription>
           </DialogHeader>
 
@@ -1051,13 +1645,13 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
                 <span className="font-mono text-amber-300">EUPH-2026-BTR-XXXXXX</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-white/50">Status:</span>
-                <span className="font-bold text-white">CONFIRMED (Admin-Issued)</span>
+                <span className="text-white/50">Execution Mode:</span>
+                <span className="font-bold text-cyan-400">Resilient Background Queue</span>
               </div>
             </div>
 
             <p className="text-white/50 text-[11px] leading-relaxed">
-              Every issued recipient receives their own distinct Ticket Number and secure 64-hex QR token. The QR will be valid for entry at all festival gates across active Euphoria 2026 festival dates.
+              Passes are created in bounded transactional batches. Unique ticket numbers and secure 64-hex QR identities are generated immediately. Email delivery runs in a decoupled queue with automatic rate limiting and exponential backoff retry.
             </p>
           </div>
 
@@ -1067,23 +1661,23 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
               variant="outline"
               onClick={() => setIsConfirmOpen(false)}
               className="border-white/10 text-white/70 hover:text-white text-xs"
-              disabled={isIssuing}
+              disabled={isStartingJob}
             >
               Cancel
             </Button>
             <Button
               type="button"
               onClick={handleConfirmIssuance}
-              disabled={isIssuing}
+              disabled={isStartingJob}
               className="bg-emerald-500 hover:bg-emerald-400 text-black font-bold text-xs"
             >
-              {isIssuing ? (
+              {isStartingJob ? (
                 <>
                   <Loader2 className="size-3.5 mr-1.5 animate-spin" />
-                  Issuing Passes...
+                  Starting Job...
                 </>
               ) : (
-                `Confirm & Issue ${validationResult?.validCount} Pass(es)`
+                `Start Bulk Issuance (${validationResult?.validCount} Passes)`
               )}
             </Button>
           </DialogFooter>

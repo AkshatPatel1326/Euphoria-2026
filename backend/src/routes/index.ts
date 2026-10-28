@@ -12,6 +12,7 @@ import adminRoutes from "../modules/admin/admin.routes";
 import paymentRoutes from "../modules/payments/payment.routes";
 import announcementRoutes from "../modules/announcements/announcement.routes";
 import scannerRoutes from "../modules/scanner/scanner.routes";
+import cronRoutes from "../modules/cron/cron.routes";
 
 const router = Router();
 
@@ -77,6 +78,12 @@ router.use("/scanner", scannerRoutes);
  * /api/payments
  */
 router.use("/payments", paymentRoutes);
+
+/**
+ * Scheduled Cron & Background Worker routes
+ * /api/cron
+ */
+router.use("/cron", cronRoutes);
 
 /**
  * Development-only testing routes (guarded by NODE_ENV !== "production")

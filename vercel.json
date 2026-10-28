@@ -19,6 +19,12 @@
       "buildCommand": "npx prisma generate && tsc"
     }
   },
+  "crons": [
+    {
+      "path": "/api/cron/process-email-queue",
+      "schedule": "* * * * *"
+    }
+  ],
   "rewrites": [
     {
       "source": "/api/(.*)",

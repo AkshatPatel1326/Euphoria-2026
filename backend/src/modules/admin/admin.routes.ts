@@ -30,6 +30,14 @@ import {
   validateSponsoredPassExcelHandler,
   issueSponsoredPassesHandler,
   getSponsoredPassesHandler,
+  createSponsoredPassJobHandler,
+  startSponsoredPassJobHandler,
+  getSponsoredPassJobHandler,
+  getSponsoredPassJobItemsHandler,
+  resumeSponsoredPassJobHandler,
+  retrySponsoredPassJobEmailsHandler,
+  exportSponsoredPassJobFailuresHandler,
+  listSponsoredPassJobsHandler,
   validateManualPassHandler,
   issueManualPassHandler,
   getManualPassesHandler,
@@ -473,6 +481,57 @@ router.get(
   "/sponsored-passes",
   requireRole(Role.ADMIN),
   getSponsoredPassesHandler
+);
+
+/**
+ * Durable Sponsored Pass Bulk Processing Jobs
+ */
+router.post(
+  "/sponsored-passes/jobs/create",
+  requireRole(Role.ADMIN),
+  createSponsoredPassJobHandler
+);
+
+router.post(
+  "/sponsored-passes/jobs/:id/start",
+  requireRole(Role.ADMIN),
+  startSponsoredPassJobHandler
+);
+
+router.get(
+  "/sponsored-passes/jobs/:id",
+  requireRole(Role.ADMIN),
+  getSponsoredPassJobHandler
+);
+
+router.get(
+  "/sponsored-passes/jobs/:id/items",
+  requireRole(Role.ADMIN),
+  getSponsoredPassJobItemsHandler
+);
+
+router.post(
+  "/sponsored-passes/jobs/:id/resume",
+  requireRole(Role.ADMIN),
+  resumeSponsoredPassJobHandler
+);
+
+router.post(
+  "/sponsored-passes/jobs/:id/retry-emails",
+  requireRole(Role.ADMIN),
+  retrySponsoredPassJobEmailsHandler
+);
+
+router.get(
+  "/sponsored-passes/jobs/:id/export-failures",
+  requireRole(Role.ADMIN),
+  exportSponsoredPassJobFailuresHandler
+);
+
+router.get(
+  "/sponsored-passes/jobs",
+  requireRole(Role.ADMIN),
+  listSponsoredPassJobsHandler
 );
 
 /**

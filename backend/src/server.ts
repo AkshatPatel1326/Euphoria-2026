@@ -1,6 +1,7 @@
 import "dotenv/config";
 import app from "./app";
 import { SponsorService } from "./modules/catalog/sponsor.service";
+import { SponsoredPassQueueService } from "./modules/passes/sponsored-pass-queue.service";
 
 // Euphoria Backend Server instance
 
@@ -12,6 +13,9 @@ const server = app.listen(PORT, async () => {
 
   // Ensure default 2026 partner sponsors are populated in database
   await SponsorService.syncInitial2026Sponsors();
+
+  // Safely resume any interrupted bulk pass jobs after server restart
+  await SponsoredPassQueueService.resumeInterruptedJobs().catch(console.error);
 });
 
 // Graceful shutdown handling

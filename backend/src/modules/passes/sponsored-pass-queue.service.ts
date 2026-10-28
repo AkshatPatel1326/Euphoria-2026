@@ -1,0 +1,852 @@
+import crypto from "crypto";
+import * as XLSX from "xlsx";
+import { prisma } from "../../lib/prisma";
+import { HttpError } from "../../lib/errors";
+import { RegistrationStatus, ParticipantCategory, Prisma } from "../../../generated/prisma/client";
+import { generateTicketNumber, generateQrToken } from "./pass-qr.service";
+import { PassQrEmailService } from "./pass-qr-email.service";
+import { SponsoredPassService, generateSponsoredOrderId } from "./sponsored-pass.service";
+
+export interface CreateJobInput {
+  fileName: string;
+  fileBuffer?: Buffer;
+  rows?: Array<{ name?: string; email?: string; contactNumber?: string; phone?: string }>;
+  adminUser?: { id: string; email: string };
+  batchSize?: number;
+}
+
+export interface JobSummary {
+  id: string;
+  fileName: string;
+  fileChecksum: string | null;
+  status: string;
+  totalRows: number;
+  validCount: number;
+  invalidCount: number;
+  duplicateCount: number;
+  issuedCount: number;
+  failedIssuanceCount: number;
+  emailQueuedCount: number;
+  emailSentCount: number;
+  emailFailedCount: number;
+  emailRetryingCount: number;
+  remainingIssuanceCount: number;
+  remainingEmailCount: number;
+  adminEmail: string | null;
+  batchSize: number;
+  processedRows: number;
+  errorMessage: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+const DEFAULT_BATCH_SIZE = 25;
+const MAX_EMAIL_RETRIES = 3;
+const EMAIL_DISPATCH_DELAY_MS = process.env.TEST_EMAIL_SUPPRESSION === "true" ? 10 : 250; // Rate limit protection
+
+export class SponsoredPassQueueService {
+  /**
+   * Computes SHA-256 checksum of file buffer for deduplication / concurrent lock
+   */
+  public static computeChecksum(buffer: Buffer): string {
+    return crypto.createHash("sha256").update(buffer).digest("hex");
+  }
+
+  /**
+   * 1. CREATE JOB & VALIDATE ENTIRE FILE
+   * Validates the spreadsheet, creates the persistent SponsoredPassJob and SponsoredPassJobItem records.
+   * Completely durable — survives server restarts.
+   */
+  public static async createJob(input: CreateJobInput): Promise<{
+    job: JobSummary;
+    validation: any;
+  }> {
+    const { fileName, fileBuffer, rows, adminUser } = input;
+    const batchSize = Math.max(5, Math.min(100, input.batchSize || DEFAULT_BATCH_SIZE));
+
+    if (!fileBuffer && (!rows || rows.length === 0)) {
+      throw new HttpError("No Excel/CSV file buffer or recipient rows provided.", 400);
+    }
+
+    const checksum = fileBuffer ? this.computeChecksum(fileBuffer) : null;
+
+    // Check for an active job with identical checksum to prevent accidental double-submission
+    if (checksum) {
+      const activeJob = await prisma.sponsoredPassJob.findFirst({
+        where: {
+          fileChecksum: checksum,
+          status: { in: ["PENDING", "PROCESSING"] },
+        },
+      });
+
+      if (activeJob) {
+        throw new HttpError(
+          `A bulk job for this exact file is already active (Job ID: ${activeJob.id}, Status: ${activeJob.status}). Please inspect or resume the existing job.`,
+          409
+        );
+      }
+    }
+
+    // Run file validation
+    const validationResult = await SponsoredPassService.validateExcel({
+      buffer: fileBuffer,
+      rows,
+    });
+
+    // Create job and all row items atomically
+    const job = await prisma.$transaction(async (tx) => {
+      const newJob = await tx.sponsoredPassJob.create({
+        data: {
+          fileName: fileName || "sponsored_passes.xlsx",
+          fileChecksum: checksum,
+          status: "PENDING",
+          totalRows: validationResult.totalRows,
+          validCount: validationResult.validCount,
+          invalidCount: validationResult.invalidCount,
+          duplicateCount: validationResult.duplicateCount,
+          issuedCount: 0,
+          failedIssuanceCount: 0,
+          emailQueuedCount: 0,
+          emailSentCount: 0,
+          emailFailedCount: 0,
+          adminUserId: adminUser?.id || null,
+          adminEmail: adminUser?.email || null,
+          batchSize,
+          processedRows: 0,
+        },
+      });
+
+      // Prepare item records
+      const itemData = validationResult.rows.map((r) => {
+        return {
+          jobId: newJob.id,
+          rowNumber: r.rowNumber,
+          name: r.name || "",
+          email: (r.email || "").toLowerCase().trim(),
+          contactNumber: r.contactNumber || "",
+          cleanPhone: r.cleanPhone || null,
+          validationStatus: r.status,
+          validationErrors: r.errors.length > 0 ? r.errors : Prisma.JsonNull,
+          issuanceStatus: r.status === "VALID" ? "PENDING" : "SKIPPED",
+          emailDeliveryStatus: "NOT_QUEUED",
+        };
+      });
+
+      // Chunked insert if many rows (e.g. batches of 250)
+      const chunkSize = 250;
+      for (let i = 0; i < itemData.length; i += chunkSize) {
+        const slice = itemData.slice(i, i + chunkSize);
+        await tx.sponsoredPassJobItem.createMany({
+          data: slice,
+        });
+      }
+
+      return newJob;
+    });
+
+    const summary = await this.getJobSummary(job.id);
+    return {
+      job: summary,
+      validation: validationResult,
+    };
+  }
+
+  /**
+   * 2. START / EXECUTE BATCHED PASS ISSUANCE
+   * Processes the job in bounded, transactional chunks of rows.
+   * Completely idempotent: if a row was already issued or exists in DB, it is safely recorded without duplication.
+   */
+  public static async processJobBatches(
+    jobId: string,
+    options?: { maxBatches?: number; processEmailsImmediately?: boolean }
+  ): Promise<JobSummary> {
+    const job = await prisma.sponsoredPassJob.findUnique({
+      where: { id: jobId },
+    });
+
+    if (!job) {
+      throw new HttpError(`Job not found: ${jobId}`, 404);
+    }
+
+    if (job.status === "COMPLETED") {
+      return this.getJobSummary(jobId);
+    }
+
+    // Mark job as PROCESSING
+    await prisma.sponsoredPassJob.update({
+      where: { id: jobId },
+      data: {
+        status: "PROCESSING",
+        startedAt: job.startedAt || new Date(),
+        errorMessage: null,
+      },
+    });
+
+    // Fetch default Festival Pass
+    const festivalPass = await prisma.pass.findFirst({
+      where: {
+        OR: [
+          { slug: "euphoria-2026-general" },
+          { name: { contains: "Euphoria", mode: "insensitive" } },
+        ],
+      },
+    });
+
+    if (!festivalPass) {
+      await prisma.sponsoredPassJob.update({
+        where: { id: jobId },
+        data: {
+          status: "FAILED",
+          errorMessage: "Default Festival Pass configuration not found in database.",
+        },
+      });
+      throw new HttpError("Default Festival Pass configuration not found in database.", 500);
+    }
+
+    const batchSize = job.batchSize || DEFAULT_BATCH_SIZE;
+    let batchesProcessed = 0;
+    const maxBatches = options?.maxBatches || 999999;
+
+    while (batchesProcessed < maxBatches) {
+      // Find next batch of pending valid items
+      const pendingItems = await prisma.sponsoredPassJobItem.findMany({
+        where: {
+          jobId,
+          issuanceStatus: "PENDING",
+          validationStatus: "VALID",
+        },
+        orderBy: { rowNumber: "asc" },
+        take: batchSize,
+      });
+
+      if (pendingItems.length === 0) {
+        // No more pending items to issue!
+        break;
+      }
+
+      // Process this batch in a single atomic transaction
+      await prisma.$transaction(
+        async (tx) => {
+          for (const item of pendingItems) {
+            const rawEmail = item.email.toLowerCase().trim();
+            const phoneDigits = item.cleanPhone;
+
+            // 1. Strict duplicate check inside transaction to prevent race conditions
+            const existing = await tx.passHolder.findFirst({
+              where: {
+                isActive: true,
+                passPurchase: {
+                  status: RegistrationStatus.CONFIRMED,
+                },
+                OR: [
+                  { email: { equals: rawEmail, mode: "insensitive" } },
+                  ...(phoneDigits ? [{ phone: phoneDigits }] : []),
+                ],
+              },
+              include: {
+                passPurchase: {
+                  select: { passNumber: true, orderSource: true },
+                },
+              },
+            });
+
+            if (existing) {
+              // Mark as DUPLICATE and skip
+              await tx.sponsoredPassJobItem.update({
+                where: { id: item.id },
+                data: {
+                  issuanceStatus: "SKIPPED",
+                  validationStatus: "DUPLICATE",
+                  orderId: existing.passPurchase.passNumber,
+                  ticketNumber: existing.ticketNumber,
+                  issuanceError: `Pass already exists in database (Order: ${existing.passPurchase.passNumber}, Source: ${existing.passPurchase.orderSource})`,
+                },
+              });
+              continue;
+            }
+
+            // 2. Generate unique BTR Order ID, Ticket Number, QR token
+            let orderId = generateSponsoredOrderId();
+            let attempts = 0;
+            while (await tx.passPurchase.findUnique({ where: { passNumber: orderId } })) {
+              orderId = generateSponsoredOrderId();
+              attempts++;
+              if (attempts > 20) throw new Error("Failed to generate unique Sponsored Order ID.");
+            }
+
+            let ticketNumber = generateTicketNumber();
+            attempts = 0;
+            while (await tx.passHolder.findUnique({ where: { ticketNumber } })) {
+              ticketNumber = generateTicketNumber();
+              attempts++;
+              if (attempts > 20) throw new Error("Failed to generate unique Ticket Number.");
+            }
+
+            let qrToken = generateQrToken();
+            attempts = 0;
+            while (await tx.passHolder.findUnique({ where: { qrToken } })) {
+              qrToken = generateQrToken();
+              attempts++;
+              if (attempts > 20) throw new Error("Failed to generate unique QR Token.");
+            }
+
+            // 3. Create PassPurchase (orderSource: SPONSORED_BARTER, status: CONFIRMED)
+            const purchase = await tx.passPurchase.create({
+              data: {
+                passNumber: orderId,
+                passId: festivalPass.id,
+                userId: null,
+                fullName: item.name,
+                email: rawEmail,
+                phone: item.cleanPhone || item.contactNumber,
+                participantCategory: ParticipantCategory.OTHER_COLLEGE,
+                collegeName: "Sponsored / Barter Partner",
+                quantity: 1,
+                unitPrice: new Prisma.Decimal(0),
+                subtotal: new Prisma.Decimal(0),
+                discountAmount: new Prisma.Decimal(0),
+                finalAmount: new Prisma.Decimal(0),
+                currency: "INR",
+                pricingPhaseId: null,
+                pricingPhaseName: "Sponsored Barter",
+                status: RegistrationStatus.CONFIRMED,
+                orderSource: "SPONSORED_BARTER",
+                isEmailVerified: true,
+                emailVerifiedAt: new Date(),
+                confirmationEmailSent: false,
+                confirmationEmailSentAt: null,
+              },
+            });
+
+            // 4. Create PassHolder
+            const holder = await tx.passHolder.create({
+              data: {
+                passPurchaseId: purchase.id,
+                holderIndex: 1,
+                fullName: item.name,
+                email: rawEmail,
+                phone: item.cleanPhone || item.contactNumber,
+                ticketNumber,
+                qrToken,
+                qrGeneratedAt: new Date(),
+                isActive: true,
+              },
+            });
+
+            // 5. Update Job Item to ISSUED and QUEUE email delivery
+            await tx.sponsoredPassJobItem.update({
+              where: { id: item.id },
+              data: {
+                issuanceStatus: "ISSUED",
+                orderId,
+                ticketNumber,
+                passPurchaseId: purchase.id,
+                passHolderId: holder.id,
+                emailDeliveryStatus: "QUEUED",
+              },
+            });
+          }
+        },
+        {
+          timeout: 120000, // 120s timeout per batch ensures total safety over cloud network roundtrips
+        }
+      );
+
+      batchesProcessed++;
+
+      // Update aggregate metrics on job record
+      const [issuedCount, dupCount] = await Promise.all([
+        prisma.sponsoredPassJobItem.count({ where: { jobId, issuanceStatus: "ISSUED" } }),
+        prisma.sponsoredPassJobItem.count({ where: { jobId, validationStatus: "DUPLICATE" } }),
+      ]);
+
+      await prisma.sponsoredPassJob.update({
+        where: { id: jobId },
+        data: {
+          issuedCount,
+          duplicateCount: dupCount,
+          processedRows: { increment: pendingItems.length },
+        },
+      });
+    }
+
+    // Check if any pending items remain
+    const remainingPending = await prisma.sponsoredPassJobItem.count({
+      where: {
+        jobId,
+        issuanceStatus: "PENDING",
+        validationStatus: "VALID",
+      },
+    });
+
+    const finalStatus = remainingPending === 0 ? "COMPLETED" : "PROCESSING";
+    await prisma.sponsoredPassJob.update({
+      where: { id: jobId },
+      data: {
+        status: finalStatus,
+        completedAt: finalStatus === "COMPLETED" ? new Date() : null,
+      },
+    });
+
+    // Trigger asynchronous email processing if passes were issued
+    if (options?.processEmailsImmediately !== false) {
+      // Run email delivery queue in background (fire-and-forget without blocking response)
+      setImmediate(() => {
+        this.processJobEmailQueue(jobId).catch((err) => {
+          console.error(`[SPONSORED PASS QUEUE: EMAIL WORKER ERROR] Job ${jobId}:`, err);
+        });
+      });
+    }
+
+    return this.getJobSummary(jobId);
+  }
+
+  /**
+   * 3. ASYNCHRONOUS EMAIL QUEUE WORKER & CRON PUMPER
+   * Bounded batch processor that can run inside:
+   * - Vercel Cron scheduled invocation (/api/cron/process-email-queue)
+   * - Admin request polling (/api/admin/sponsored-passes/jobs/:id)
+   * - Server background loop / restart auto-recovery
+   *
+   * Concurrency Safeguard:
+   * Uses an atomic CAS update (WHERE emailDeliveryStatus IN ('QUEUED', 'RETRYING'))
+   * inside a database transaction to claim items. Two concurrent workers will NEVER
+   * claim or dispatch the same pass item.
+   *
+   * Crash Recovery:
+   * Automatically detects and resets orphaned items stuck in 'SENDING' status
+   * (>3 minutes old) back to 'RETRYING'.
+   */
+  public static async processNextQueuedEmailsBatch(
+    batchLimit = 15,
+    targetJobId?: string
+  ): Promise<{
+    claimedCount: number;
+    sentCount: number;
+    failedCount: number;
+    retryingCount: number;
+    orphansRecovered: number;
+    remainingQueuedCount: number;
+  }> {
+    const now = new Date();
+    const staleThreshold = new Date(Date.now() - 3 * 60 * 1000); // 3 minutes
+
+    // 1. Recover any orphaned items stuck in 'SENDING' from a crashed/terminated worker
+    const orphanRecovery = await prisma.sponsoredPassJobItem.updateMany({
+      where: {
+        ...(targetJobId ? { jobId: targetJobId } : {}),
+        emailDeliveryStatus: "SENDING",
+        updatedAt: { lte: staleThreshold },
+      },
+      data: {
+        emailDeliveryStatus: "RETRYING",
+        nextEmailRetryAt: now,
+      },
+    }).catch(() => ({ count: 0 }));
+
+    // 2. Atomically claim items ready for dispatch using PostgreSQL FOR UPDATE SKIP LOCKED
+    // Concurrency guarantee: two concurrent workers will NEVER claim or dispatch the same pass item
+    const claimedIdsRaw: Array<{ id: string }> = await prisma.$queryRaw<Array<{ id: string }>>`
+      WITH claimed AS (
+        SELECT id FROM "SponsoredPassJobItem"
+        WHERE "issuanceStatus" = 'ISSUED'
+          AND "emailDeliveryStatus" IN ('QUEUED', 'RETRYING')
+          AND ("nextEmailRetryAt" IS NULL OR "nextEmailRetryAt" <= ${now})
+          AND (${targetJobId || null}::text IS NULL OR "jobId" = ${targetJobId || null}::text)
+        ORDER BY "rowNumber" ASC
+        LIMIT ${Math.min(50, Math.max(1, batchLimit))}
+        FOR UPDATE SKIP LOCKED
+      )
+      UPDATE "SponsoredPassJobItem"
+      SET "emailDeliveryStatus" = 'SENDING', "updatedAt" = NOW()
+      WHERE id IN (SELECT id FROM claimed)
+      RETURNING id;
+    `;
+
+    if (claimedIdsRaw.length === 0) {
+      const remainingQueuedCount = await prisma.sponsoredPassJobItem.count({
+        where: {
+          ...(targetJobId ? { jobId: targetJobId } : {}),
+          issuanceStatus: "ISSUED",
+          emailDeliveryStatus: { in: ["QUEUED", "RETRYING", "SENDING"] },
+        },
+      });
+      return {
+        claimedCount: 0,
+        sentCount: 0,
+        failedCount: 0,
+        retryingCount: 0,
+        orphansRecovered: orphanRecovery.count,
+        remainingQueuedCount,
+      };
+    }
+
+    const claimedIds = claimedIdsRaw.map((c) => c.id);
+    const claimedRows = await prisma.sponsoredPassJobItem.findMany({
+      where: { id: { in: claimedIds } },
+      orderBy: { rowNumber: "asc" },
+    });
+
+    let sentCount = 0;
+    let failedCount = 0;
+    let retryingCount = 0;
+    const affectedJobIds = new Set<string>();
+
+    for (const item of claimedRows) {
+      if (!item.passHolderId) continue;
+      affectedJobIds.add(item.jobId);
+
+      try {
+        if (EMAIL_DISPATCH_DELAY_MS > 0) {
+          await new Promise((resolve) => setTimeout(resolve, EMAIL_DISPATCH_DELAY_MS));
+        }
+
+        await PassQrEmailService.deliverPassHolderQrEmail(item.passHolderId, {
+          deliveryMethod: "BULK_MANUAL",
+        });
+
+        await prisma.sponsoredPassJobItem.update({
+          where: { id: item.id },
+          data: {
+            emailDeliveryStatus: "SENT",
+            emailAttempts: item.emailAttempts + 1,
+            lastEmailError: null,
+            nextEmailRetryAt: null,
+          },
+        }).catch(() => null);
+
+        sentCount++;
+      } catch (err: any) {
+        const attempts = item.emailAttempts + 1;
+        const errMsg = err?.message || "Email dispatch failed";
+
+        if (attempts < MAX_EMAIL_RETRIES) {
+          const backoffSeconds = Math.min(120, Math.pow(2, attempts) * 5);
+          const nextRetry = new Date(Date.now() + backoffSeconds * 1000);
+
+          await prisma.sponsoredPassJobItem.update({
+            where: { id: item.id },
+            data: {
+              emailDeliveryStatus: "RETRYING",
+              emailAttempts: attempts,
+              nextEmailRetryAt: nextRetry,
+              lastEmailError: errMsg,
+            },
+          }).catch(() => null);
+          retryingCount++;
+        } else {
+          await prisma.sponsoredPassJobItem.update({
+            where: { id: item.id },
+            data: {
+              emailDeliveryStatus: "FAILED",
+              emailAttempts: attempts,
+              nextEmailRetryAt: null,
+              lastEmailError: `Permanently failed after ${attempts} attempts: ${errMsg}`,
+            },
+          }).catch(() => null);
+          failedCount++;
+        }
+      }
+    }
+
+    // 4. Update metrics and completed status on all affected jobs
+    for (const jId of affectedJobIds) {
+      const [totalSent, totalFailed, totalQueued, remainingPasses] = await Promise.all([
+        prisma.sponsoredPassJobItem.count({ where: { jobId: jId, emailDeliveryStatus: "SENT" } }),
+        prisma.sponsoredPassJobItem.count({ where: { jobId: jId, emailDeliveryStatus: "FAILED" } }),
+        prisma.sponsoredPassJobItem.count({
+          where: { jobId: jId, emailDeliveryStatus: { in: ["QUEUED", "RETRYING", "SENDING"] } },
+        }),
+        prisma.sponsoredPassJobItem.count({
+          where: { jobId: jId, issuanceStatus: "PENDING", validationStatus: "VALID" },
+        }),
+      ]);
+
+      const isCompleted = remainingPasses === 0 && totalQueued === 0;
+      await prisma.sponsoredPassJob.update({
+        where: { id: jId },
+        data: {
+          emailSentCount: totalSent,
+          emailFailedCount: totalFailed,
+          emailQueuedCount: totalQueued,
+          ...(isCompleted ? {
+            status: totalFailed > 0 ? "COMPLETED_WITH_FAILURES" : "COMPLETED",
+            completedAt: new Date(),
+          } : {}),
+        },
+      }).catch(() => null);
+    }
+
+    const remainingQueuedCount = await prisma.sponsoredPassJobItem.count({
+      where: {
+        ...(targetJobId ? { jobId: targetJobId } : {}),
+        issuanceStatus: "ISSUED",
+        emailDeliveryStatus: { in: ["QUEUED", "RETRYING", "SENDING"] },
+      },
+    });
+
+    return {
+      claimedCount: claimedRows.length,
+      sentCount,
+      failedCount,
+      retryingCount,
+      orphansRecovered: orphanRecovery.count,
+      remainingQueuedCount,
+    };
+  }
+
+  /**
+   * 3B. LEGACY SINGLE-JOB EMAIL QUEUE WORKER
+   * Wraps processNextQueuedEmailsBatch for a specific job ID.
+   */
+  public static async processJobEmailQueue(jobId: string): Promise<{
+    processedCount: number;
+    sentCount: number;
+    failedCount: number;
+    retryingCount: number;
+  }> {
+    const res = await this.processNextQueuedEmailsBatch(50, jobId);
+    return {
+      processedCount: res.claimedCount,
+      sentCount: res.sentCount,
+      failedCount: res.failedCount,
+      retryingCount: res.retryingCount,
+    };
+  }
+
+  /**
+   * 4. RETRY FAILED EMAILS
+   * Resets email status for already-issued passes without creating new passes.
+   * Strictly idempotent.
+   */
+  public static async retryFailedEmails(jobId: string): Promise<{ retriedCount: number }> {
+    const job = await prisma.sponsoredPassJob.findUnique({ where: { id: jobId } });
+    if (!job) throw new HttpError(`Job not found: ${jobId}`, 404);
+
+    const updateRes = await prisma.sponsoredPassJobItem.updateMany({
+      where: {
+        jobId,
+        issuanceStatus: "ISSUED",
+        emailDeliveryStatus: { in: ["FAILED", "NOT_QUEUED"] },
+        passHolderId: { not: null },
+      },
+      data: {
+        emailDeliveryStatus: "QUEUED",
+        emailAttempts: 0,
+        nextEmailRetryAt: null,
+      },
+    });
+
+    // Trigger queue in background
+    setImmediate(() => {
+      this.processJobEmailQueue(jobId).catch((err) => {
+        console.error(`[SPONSORED PASS QUEUE: RETRY WORKER ERROR] Job ${jobId}:`, err);
+      });
+    });
+
+    return { retriedCount: updateRes.count };
+  }
+
+  /**
+   * 5. RESUME INTERRUPTED JOBS
+   * Called on server boot or admin action to resume any incomplete jobs.
+   */
+  public static async resumeInterruptedJobs(): Promise<string[]> {
+    const interruptedJobs = await prisma.sponsoredPassJob.findMany({
+      where: {
+        status: { in: ["PENDING", "PROCESSING"] },
+      },
+      select: { id: true, fileName: true },
+    });
+
+    const resumedIds: string[] = [];
+    for (const job of interruptedJobs) {
+      console.log(`[SPONSORED PASS QUEUE: RESUMING] Resuming job ${job.id} (${job.fileName})`);
+      setImmediate(() => {
+        this.processJobBatches(job.id).catch((err) => {
+          console.error(`[SPONSORED PASS QUEUE: RESUME ERROR] Job ${job.id}:`, err);
+        });
+      });
+      resumedIds.push(job.id);
+    }
+
+    return resumedIds;
+  }
+
+  /**
+   * 6. GET JOB SUMMARY & METRICS
+   */
+  public static async getJobSummary(jobId: string): Promise<JobSummary> {
+    const job = await prisma.sponsoredPassJob.findUnique({
+      where: { id: jobId },
+    });
+
+    if (!job) throw new HttpError(`Job not found: ${jobId}`, 404);
+
+    const [
+      issuedCount,
+      failedIssuanceCount,
+      emailSentCount,
+      emailFailedCount,
+      emailRetryingCount,
+      emailQueuedCount,
+      remainingIssuanceCount,
+    ] = await Promise.all([
+      prisma.sponsoredPassJobItem.count({ where: { jobId, issuanceStatus: "ISSUED" } }),
+      prisma.sponsoredPassJobItem.count({ where: { jobId, issuanceStatus: "FAILED" } }),
+      prisma.sponsoredPassJobItem.count({ where: { jobId, emailDeliveryStatus: "SENT" } }),
+      prisma.sponsoredPassJobItem.count({ where: { jobId, emailDeliveryStatus: "FAILED" } }),
+      prisma.sponsoredPassJobItem.count({ where: { jobId, emailDeliveryStatus: "RETRYING" } }),
+      prisma.sponsoredPassJobItem.count({ where: { jobId, emailDeliveryStatus: "QUEUED" } }),
+      prisma.sponsoredPassJobItem.count({
+        where: { jobId, issuanceStatus: "PENDING", validationStatus: "VALID" },
+      }),
+    ]);
+
+    const remainingEmailCount = emailQueuedCount + emailRetryingCount;
+
+    return {
+      id: job.id,
+      fileName: job.fileName,
+      fileChecksum: job.fileChecksum,
+      status: job.status,
+      totalRows: job.totalRows,
+      validCount: job.validCount,
+      invalidCount: job.invalidCount,
+      duplicateCount: job.duplicateCount,
+      issuedCount,
+      failedIssuanceCount,
+      emailQueuedCount,
+      emailSentCount,
+      emailFailedCount,
+      emailRetryingCount,
+      remainingIssuanceCount,
+      remainingEmailCount,
+      adminEmail: job.adminEmail,
+      batchSize: job.batchSize,
+      processedRows: job.processedRows,
+      errorMessage: job.errorMessage,
+      startedAt: job.startedAt ? job.startedAt.toISOString() : null,
+      completedAt: job.completedAt ? job.completedAt.toISOString() : null,
+      createdAt: job.createdAt.toISOString(),
+      updatedAt: job.updatedAt.toISOString(),
+    };
+  }
+
+  /**
+   * 7. GET JOB ITEMS (PAGINATED & FILTERED)
+   */
+  public static async getJobItems(params: {
+    jobId: string;
+    page?: number;
+    limit?: number;
+    filter?: "ALL" | "ISSUED" | "FAILED" | "DUPLICATE" | "INVALID" | "EMAIL_FAILED";
+  }) {
+    const { jobId, filter = "ALL" } = params;
+    const page = Math.max(1, params.page || 1);
+    const limit = Math.min(100, Math.max(1, params.limit || 20));
+    const skip = (page - 1) * limit;
+
+    const where: any = { jobId };
+    if (filter === "ISSUED") where.issuanceStatus = "ISSUED";
+    else if (filter === "FAILED") where.issuanceStatus = "FAILED";
+    else if (filter === "DUPLICATE") where.validationStatus = "DUPLICATE";
+    else if (filter === "INVALID") where.validationStatus = "INVALID";
+    else if (filter === "EMAIL_FAILED") where.emailDeliveryStatus = "FAILED";
+
+    const [total, items] = await Promise.all([
+      prisma.sponsoredPassJobItem.count({ where }),
+      prisma.sponsoredPassJobItem.findMany({
+        where,
+        orderBy: { rowNumber: "asc" },
+        skip,
+        take: limit,
+      }),
+    ]);
+
+    return {
+      items,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    };
+  }
+
+  /**
+   * 8. EXPORT JOB FAILURES / REVIEW LIST AS EXCEL
+   */
+  public static async exportJobFailuresBuffer(jobId: string): Promise<Buffer> {
+    const items = await prisma.sponsoredPassJobItem.findMany({
+      where: {
+        jobId,
+        OR: [
+          { validationStatus: { in: ["INVALID", "DUPLICATE"] } },
+          { issuanceStatus: "FAILED" },
+          { emailDeliveryStatus: "FAILED" },
+        ],
+      },
+      orderBy: { rowNumber: "asc" },
+    });
+
+    const dataMatrix = [
+      [
+        "Row Number",
+        "Name",
+        "Email",
+        "Contact Number",
+        "Validation Status",
+        "Issuance Status",
+        "Email Status",
+        "Order ID",
+        "Error / Reason",
+      ],
+      ...items.map((i) => [
+        i.rowNumber,
+        i.name,
+        i.email,
+        i.contactNumber,
+        i.validationStatus,
+        i.issuanceStatus,
+        i.emailDeliveryStatus,
+        i.orderId || "N/A",
+        i.issuanceError ||
+          i.lastEmailError ||
+          (Array.isArray(i.validationErrors) ? (i.validationErrors as string[]).join("; ") : "N/A"),
+      ]),
+    ];
+
+    const wb = XLSX.utils.book_new();
+    const ws = XLSX.utils.aoa_to_sheet(dataMatrix);
+    XLSX.utils.book_append_sheet(wb, ws, "Failures & Review");
+    return XLSX.write(wb, { type: "buffer", bookType: "xlsx" });
+  }
+
+  /**
+   * 9. LIST RECENT JOBS
+   */
+  public static async listJobs(params: { page?: number; limit?: number }) {
+    const page = Math.max(1, params.page || 1);
+    const limit = Math.min(50, Math.max(1, params.limit || 10));
+    const skip = (page - 1) * limit;
+
+    const [total, jobs] = await Promise.all([
+      prisma.sponsoredPassJob.count(),
+      prisma.sponsoredPassJob.findMany({
+        orderBy: { createdAt: "desc" },
+        skip,
+        take: limit,
+      }),
+    ]);
+
+    return {
+      jobs,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    };
+  }
+}

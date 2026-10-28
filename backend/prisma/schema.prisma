@@ -754,3 +754,69 @@ model PassBulkDiscountRule {
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 }
+
+
+// ─────────────────────────────────────────────────────────────
+// SPONSORED & BARTER PASS DURABLE BULK PROCESSING JOBS
+// ─────────────────────────────────────────────────────────────
+
+model SponsoredPassJob {
+  id                  String                 @id @default(cuid())
+  fileName            String
+  fileChecksum        String?
+  status              String                 @default("PENDING")
+  totalRows           Int                    @default(0)
+  validCount          Int                    @default(0)
+  invalidCount        Int                    @default(0)
+  duplicateCount      Int                    @default(0)
+  issuedCount         Int                    @default(0)
+  failedIssuanceCount Int                    @default(0)
+  emailQueuedCount    Int                    @default(0)
+  emailSentCount      Int                    @default(0)
+  emailFailedCount    Int                    @default(0)
+  adminUserId         String?
+  adminEmail          String?
+  batchSize           Int                    @default(25)
+  processedRows       Int                    @default(0)
+  errorMessage        String?
+  startedAt           DateTime?
+  completedAt         DateTime?
+  createdAt           DateTime               @default(now())
+  updatedAt           DateTime               @updatedAt
+  items               SponsoredPassJobItem[]
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+model SponsoredPassJobItem {
+  id                  String           @id @default(cuid())
+  jobId               String
+  job                 SponsoredPassJob @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  rowNumber           Int
+  name                String
+  email               String
+  contactNumber       String
+  cleanPhone          String?
+  validationStatus    String           @default("VALID")
+  validationErrors    Json?
+  issuanceStatus      String           @default("PENDING")
+  orderId             String?
+  ticketNumber        String?
+  passPurchaseId      String?
+  passHolderId        String?
+  issuanceError       String?
+  emailDeliveryStatus String           @default("NOT_QUEUED")
+  emailAttempts       Int              @default(0)
+  nextEmailRetryAt    DateTime?
+  lastEmailError      String?
+  emailMessageId      String?
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+
+  @@index([jobId])
+  @@index([issuanceStatus])
+  @@index([emailDeliveryStatus])
+  @@index([email])
+  @@index([cleanPhone])
+}

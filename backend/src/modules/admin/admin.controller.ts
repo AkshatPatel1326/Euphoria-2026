@@ -10,6 +10,7 @@ import { RegistrationStatus, Role } from "../../../generated/prisma/client";
 import { PassQrService } from "../passes/pass-qr.service";
 import { PassEntryService } from "../passes/pass-entry.service";
 import { SponsoredPassService } from "../passes/sponsored-pass.service";
+import { SponsoredPassQueueService } from "../passes/sponsored-pass-queue.service";
 import { ManualPassService } from "../passes/manual-pass.service";
 import { prisma } from "../../lib/prisma";
 import bcrypt from "bcryptjs";
@@ -1345,3 +1346,251 @@ export const getEventScannerStatsAdminHandler = async (
 };
 
 
+
+
+/**
+ * POST /api/admin/sponsored-passes/jobs/create
+ * Creates durable bulk pass issuance job
+ */
+export const createSponsoredPassJobHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) throw new HttpError("Authentication required.", 401);
+
+    const { fileName, fileBase64, rows, batchSize } = req.body;
+    let fileBuffer: Buffer | undefined;
+
+    if (fileBase64 && typeof fileBase64 === "string") {
+      const base64Data = fileBase64.includes(",") ? fileBase64.split(",")[1] : fileBase64;
+      fileBuffer = Buffer.from(base64Data, "base64");
+    }
+
+    const result = await SponsoredPassQueueService.createJob({
+      fileName: fileName || "sponsored_passes.xlsx",
+      fileBuffer,
+      rows,
+      adminUser: { id: req.user.id, email: req.user.email },
+      batchSize: batchSize ? parseInt(batchSize, 10) : undefined,
+    });
+
+    res.status(201).json({
+      status: "success",
+      data: result.job,
+      validation: result.validation,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/admin/sponsored-passes/jobs/:id/start
+ * Starts batch issuance and initiates email delivery
+ */
+export const startSponsoredPassJobHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) throw new HttpError("Authentication required.", 401);
+
+    const id = String(req.params.id);
+
+    // 1. Process pass creation in bounded batches (up to 20 batches / 500 rows committed in ~1.5s)
+    await SponsoredPassQueueService.processJobBatches(id, {
+      maxBatches: 20,
+      processEmailsImmediately: false,
+    });
+
+    // 2. Pump initial batch of emails directly within this invocation
+    await SponsoredPassQueueService.processNextQueuedEmailsBatch(10, id).catch(() => null);
+
+    const summary = await SponsoredPassQueueService.getJobSummary(id);
+    res.status(200).json({
+      status: "success",
+      message: "Bulk job processing started. Passes committed and email queue active.",
+      data: summary,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/admin/sponsored-passes/jobs/:id
+ * Retrieves current job summary and metrics.
+ * While admin keeps the portal open, active polling pumps a micro-batch of emails.
+ */
+export const getSponsoredPassJobHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) throw new HttpError("Authentication required.", 401);
+
+    const id = String(req.params.id);
+
+    // Pump a micro-batch of queued emails (up to 5) during active poll
+    // If browser closes, Vercel Cron scheduled worker (/api/cron/process-email-queue) continues
+    const currentJob = await prisma.sponsoredPassJob.findUnique({
+      where: { id },
+      select: { status: true, emailQueuedCount: true },
+    });
+
+    if (currentJob && (currentJob.status === "PROCESSING" || currentJob.emailQueuedCount > 0)) {
+      await SponsoredPassQueueService.processNextQueuedEmailsBatch(5, id).catch(() => null);
+    }
+
+    const summary = await SponsoredPassQueueService.getJobSummary(id);
+    res.status(200).json({
+      status: "success",
+      data: summary,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/admin/sponsored-passes/jobs/:id/items
+ * Retrieves paginated job recipient items
+ */
+export const getSponsoredPassJobItemsHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) throw new HttpError("Authentication required.", 401);
+
+    const id = String(req.params.id);
+    const page = parseInt(req.query.page as string, 10) || 1;
+    const limit = parseInt(req.query.limit as string, 10) || 20;
+    const filter = (req.query.status as any) || "ALL";
+
+    const result = await SponsoredPassQueueService.getJobItems({
+      jobId: id,
+      page,
+      limit,
+      filter,
+    });
+
+    res.status(200).json({
+      status: "success",
+      data: result,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/admin/sponsored-passes/jobs/:id/resume
+ * Resumes an interrupted or incomplete job
+ */
+export const resumeSponsoredPassJobHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) throw new HttpError("Authentication required.", 401);
+
+    const id = String(req.params.id);
+    SponsoredPassQueueService.processJobBatches(id).catch((err) => {
+      console.error(`[SPONSORED PASS QUEUE: RESUME ERROR] Job ${id}:`, err);
+    });
+
+    res.status(200).json({
+      status: "success",
+      message: "Job resumed in background.",
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/admin/sponsored-passes/jobs/:id/retry-emails
+ * Re-queues failed emails for already-issued passes
+ */
+export const retrySponsoredPassJobEmailsHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) throw new HttpError("Authentication required.", 401);
+
+    const id = String(req.params.id);
+    const { retriedCount } = await SponsoredPassQueueService.retryFailedEmails(id);
+
+    res.status(200).json({
+      status: "success",
+      message: `Queued ${retriedCount} email(s) for retry.`,
+      count: retriedCount,
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/admin/sponsored-passes/jobs/:id/export-failures
+ * Exports failure and review spreadsheet
+ */
+export const exportSponsoredPassJobFailuresHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) throw new HttpError("Authentication required.", 401);
+
+    const id = String(req.params.id);
+    const buffer = await SponsoredPassQueueService.exportJobFailuresBuffer(id);
+
+    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
+    res.setHeader("Content-Disposition", `attachment; filename=Sponsored_Pass_Failures_${id.substring(0, 8)}.xlsx`);
+    res.status(200).send(buffer);
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * GET /api/admin/sponsored-passes/jobs
+ * Lists recent bulk jobs
+ */
+export const listSponsoredPassJobsHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) throw new HttpError("Authentication required.", 401);
+
+    const page = parseInt(req.query.page as string, 10) || 1;
+    const limit = parseInt(req.query.limit as string, 10) || 15;
+
+    const result = await SponsoredPassQueueService.listJobs({ page, limit });
+
+    res.status(200).json({
+      status: "success",
+      data: result.jobs,
+      pagination: {
+        total: result.total,
+        page: result.page,
+        limit: result.limit,
+        totalPages: result.totalPages,
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
