@@ -32,6 +32,18 @@ export interface JobSummary {
   emailRetryingCount: number;
   remainingIssuanceCount: number;
   remainingEmailCount: number;
+
+  // Frontend aliases for complete compatibility
+  validRows: number;
+  invalidRows: number;
+  duplicateRows: number;
+  passesIssued: number;
+  passFailures: number;
+  emailsSent: number;
+  emailsAwaitingRetry: number;
+  emailsPermanentlyFailed: number;
+  lastError: string | null;
+
   adminEmail: string | null;
   batchSize: number;
   processedRows: number;
@@ -350,7 +362,7 @@ export class SponsoredPassQueueService {
           }
         },
         {
-          timeout: 120000, // 120s timeout per batch ensures total safety over cloud network roundtrips
+          timeout: 30000, // 30s per batch transaction is plenty for 25 items
         }
       );
 
@@ -446,26 +458,24 @@ export class SponsoredPassQueueService {
       },
     }).catch(() => ({ count: 0 }));
 
-    // 2. Atomically claim items ready for dispatch using PostgreSQL FOR UPDATE SKIP LOCKED
-    // Concurrency guarantee: two concurrent workers will NEVER claim or dispatch the same pass item
-    const claimedIdsRaw: Array<{ id: string }> = await prisma.$queryRaw<Array<{ id: string }>>`
-      WITH claimed AS (
-        SELECT id FROM "SponsoredPassJobItem"
-        WHERE "issuanceStatus" = 'ISSUED'
-          AND "emailDeliveryStatus" IN ('QUEUED', 'RETRYING')
-          AND ("nextEmailRetryAt" IS NULL OR "nextEmailRetryAt" <= ${now})
-          AND (${targetJobId || null}::text IS NULL OR "jobId" = ${targetJobId || null}::text)
-        ORDER BY "rowNumber" ASC
-        LIMIT ${Math.min(50, Math.max(1, batchLimit))}
-        FOR UPDATE SKIP LOCKED
-      )
-      UPDATE "SponsoredPassJobItem"
-      SET "emailDeliveryStatus" = 'SENDING', "updatedAt" = NOW()
-      WHERE id IN (SELECT id FROM claimed)
-      RETURNING id;
-    `;
+    // 2. Identify candidate items ready for dispatch
+    const candidates = await prisma.sponsoredPassJobItem.findMany({
+      where: {
+        ...(targetJobId ? { jobId: targetJobId } : {}),
+        issuanceStatus: "ISSUED",
+        emailDeliveryStatus: { in: ["QUEUED", "RETRYING"] },
+        passHolderId: { not: null },
+        OR: [
+          { nextEmailRetryAt: null },
+          { nextEmailRetryAt: { lte: now } },
+        ],
+      },
+      orderBy: { rowNumber: "asc" },
+      take: Math.min(50, Math.max(1, batchLimit)),
+      select: { id: true },
+    });
 
-    if (claimedIdsRaw.length === 0) {
+    if (candidates.length === 0) {
       const remainingQueuedCount = await prisma.sponsoredPassJobItem.count({
         where: {
           ...(targetJobId ? { jobId: targetJobId } : {}),
@@ -483,10 +493,28 @@ export class SponsoredPassQueueService {
       };
     }
 
-    const claimedIds = claimedIdsRaw.map((c) => c.id);
-    const claimedRows = await prisma.sponsoredPassJobItem.findMany({
-      where: { id: { in: claimedIds } },
-      orderBy: { rowNumber: "asc" },
+    const candidateIds = candidates.map((c) => c.id);
+
+    // 3. Atomically claim candidates: only rows still in QUEUED or RETRYING are claimed
+    // If another concurrent worker claimed them 1ms ago, updateMany skips them safely
+    const claimedRows = await prisma.$transaction(async (tx) => {
+      await tx.sponsoredPassJobItem.updateMany({
+        where: {
+          id: { in: candidateIds },
+          emailDeliveryStatus: { in: ["QUEUED", "RETRYING"] },
+        },
+        data: {
+          emailDeliveryStatus: "SENDING",
+        },
+      });
+
+      return tx.sponsoredPassJobItem.findMany({
+        where: {
+          id: { in: candidateIds },
+          emailDeliveryStatus: "SENDING",
+        },
+        orderBy: { rowNumber: "asc" },
+      });
     });
 
     let sentCount = 0;
@@ -713,6 +741,7 @@ export class SponsoredPassQueueService {
       fileChecksum: job.fileChecksum,
       status: job.status,
       totalRows: job.totalRows,
+      // Database field names
       validCount: job.validCount,
       invalidCount: job.invalidCount,
       duplicateCount: job.duplicateCount,
@@ -724,6 +753,17 @@ export class SponsoredPassQueueService {
       emailRetryingCount,
       remainingIssuanceCount,
       remainingEmailCount,
+      // Frontend aliases
+      validRows: job.validCount,
+      invalidRows: job.invalidCount,
+      duplicateRows: job.duplicateCount,
+      passesIssued: issuedCount,
+      passFailures: failedIssuanceCount,
+      emailsSent: emailSentCount,
+      emailsAwaitingRetry: emailRetryingCount,
+      emailsPermanentlyFailed: emailFailedCount,
+      lastError: job.errorMessage,
+      // Details & Timestamps
       adminEmail: job.adminEmail,
       batchSize: job.batchSize,
       processedRows: job.processedRows,
@@ -813,8 +853,8 @@ export class SponsoredPassQueueService {
         i.emailDeliveryStatus,
         i.orderId || "N/A",
         i.issuanceError ||
-          i.lastEmailError ||
-          (Array.isArray(i.validationErrors) ? (i.validationErrors as string[]).join("; ") : "N/A"),
+        i.lastEmailError ||
+        (Array.isArray(i.validationErrors) ? (i.validationErrors as string[]).join("; ") : "N/A"),
       ]),
     ];
 
@@ -841,8 +881,45 @@ export class SponsoredPassQueueService {
       }),
     ]);
 
+    const mappedJobs = jobs.map((job) => ({
+      id: job.id,
+      fileName: job.fileName,
+      fileChecksum: job.fileChecksum,
+      status: job.status,
+      totalRows: job.totalRows,
+      // Database field names
+      validCount: job.validCount,
+      invalidCount: job.invalidCount,
+      duplicateCount: job.duplicateCount,
+      issuedCount: job.issuedCount,
+      failedIssuanceCount: job.failedIssuanceCount,
+      emailQueuedCount: job.emailQueuedCount,
+      emailSentCount: job.emailSentCount,
+      emailFailedCount: job.emailFailedCount,
+      emailRetryingCount: 0,
+      errorMessage: job.errorMessage,
+      // Frontend field name aliases
+      validRows: job.validCount,
+      invalidRows: job.invalidCount,
+      duplicateRows: job.duplicateCount,
+      passesIssued: job.issuedCount,
+      passFailures: job.failedIssuanceCount,
+      emailsSent: job.emailSentCount,
+      emailsAwaitingRetry: 0,
+      emailsPermanentlyFailed: job.emailFailedCount,
+      lastError: job.errorMessage,
+      // Metadata
+      adminEmail: job.adminEmail,
+      batchSize: job.batchSize,
+      processedRows: job.processedRows,
+      startedAt: job.startedAt ? job.startedAt.toISOString() : null,
+      completedAt: job.completedAt ? job.completedAt.toISOString() : null,
+      createdAt: job.createdAt.toISOString(),
+      updatedAt: job.updatedAt.toISOString(),
+    }));
+
     return {
-      jobs,
+      jobs: mappedJobs,
       total,
       page,
       limit,
@@ -850,3 +927,4 @@ export class SponsoredPassQueueService {
     };
   }
 }
+

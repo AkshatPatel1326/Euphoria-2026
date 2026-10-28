@@ -92,21 +92,30 @@ interface ExcelValidationResult {
 
 interface SponsoredJobSummary {
   id: string;
-  status: "PENDING" | "PROCESSING" | "COMPLETED" | "COMPLETED_WITH_FAILURES" | "FAILED";
+  status: "PENDING" | "PROCESSING" | "COMPLETED" | "COMPLETED_WITH_FAILURES" | "FAILED" | string;
   fileName: string;
   totalRows: number;
-  validRows: number;
-  invalidRows: number;
-  duplicateRows: number;
-  passesIssued: number;
-  passFailures: number;
-  emailsSent: number;
-  emailsAwaitingRetry: number;
-  emailsPermanentlyFailed: number;
+  validRows?: number;
+  validCount?: number;
+  invalidRows?: number;
+  invalidCount?: number;
+  duplicateRows?: number;
+  duplicateCount?: number;
+  passesIssued?: number;
+  issuedCount?: number;
+  passFailures?: number;
+  failedIssuanceCount?: number;
+  emailsSent?: number;
+  emailSentCount?: number;
+  emailsAwaitingRetry?: number;
+  emailRetryingCount?: number;
+  emailsPermanentlyFailed?: number;
+  emailFailedCount?: number;
   createdAt: string;
   startedAt?: string | null;
   completedAt?: string | null;
   lastError?: string | null;
+  errorMessage?: string | null;
 }
 
 interface SponsoredJobItemRecord {
@@ -267,18 +276,41 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
     }
   }, [historyPage, historySearch]);
 
-  // Initial load check: if any job is currently active, load it automatically
+  // Initial load check: if any job is currently active or recently inspected, load it automatically
   useEffect(() => {
-    apiGet<{ status: string; data: SponsoredJobSummary[] }>("/api/admin/sponsored-passes/jobs?limit=5")
-      .then((res) => {
+    apiGet<{ status: string; data: SponsoredJobSummary[] }>("/api/admin/sponsored-passes/jobs?limit=15")
+      .then(async (res) => {
         if (res.data && res.data.length > 0) {
           setRecentJobs(res.data);
           const activeJob = res.data.find(
             (j) => j.status === "PROCESSING" || j.status === "PENDING"
           );
           if (activeJob) {
-            setCurrentJob(activeJob);
+            try {
+              const fullRes = await apiGet<{ status: string; data: SponsoredJobSummary }>(
+                `/api/admin/sponsored-passes/jobs/${activeJob.id}`
+              );
+              setCurrentJob(fullRes.data || activeJob);
+            } catch {
+              setCurrentJob(activeJob);
+            }
             setActiveSubView("job-progress");
+          } else {
+            // Restore last inspected job if available in session storage
+            const lastJobId = typeof window !== "undefined" ? sessionStorage.getItem("last_inspected_sponsored_job_id") : null;
+            const targetJob = lastJobId ? res.data.find((j) => j.id === lastJobId) : null;
+            if (targetJob) {
+              try {
+                const fullRes = await apiGet<{ status: string; data: SponsoredJobSummary }>(
+                  `/api/admin/sponsored-passes/jobs/${targetJob.id}`
+                );
+                if (fullRes.data) {
+                  setCurrentJob(fullRes.data);
+                }
+              } catch {
+                setCurrentJob(targetJob);
+              }
+            }
           }
         }
       })
@@ -301,16 +333,19 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
           setCurrentJob(res.data);
 
           if (res.data.status !== prevStatus) {
+            const issued = res.data.passesIssued ?? res.data.issuedCount ?? 0;
+            const failures = res.data.passFailures ?? res.data.failedIssuanceCount ?? 0;
+            const err = res.data.lastError ?? res.data.errorMessage ?? "Unknown failure";
             if (res.data.status === "COMPLETED") {
-              toast.success(`Job completed! All ${res.data.passesIssued} pass(es) issued successfully.`);
+              toast.success(`Job completed! All ${issued} pass(es) issued successfully.`);
               fetchRecentJobs();
               fetchHistory();
             } else if (res.data.status === "COMPLETED_WITH_FAILURES") {
-              toast.warning(`Job finished with warnings: ${res.data.passesIssued} issued, ${res.data.passFailures} failed.`);
+              toast.warning(`Job finished with warnings: ${issued} issued, ${failures} failed.`);
               fetchRecentJobs();
               fetchHistory();
             } else if (res.data.status === "FAILED") {
-              toast.error(`Job stopped with error: ${res.data.lastError || "Unknown failure"}`);
+              toast.error(`Job stopped with error: ${err}`);
               fetchRecentJobs();
             }
           }
@@ -443,6 +478,9 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
 
       const job = createRes.data;
       setCurrentJob(job);
+      if (typeof window !== "undefined") {
+        sessionStorage.setItem("last_inspected_sponsored_job_id", job.id);
+      }
       setIsConfirmOpen(false);
 
       // 2. Start asynchronous batch issuance & email queue worker
@@ -497,6 +535,28 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
       toast.error(err.message || "Failed to retry emails");
     } finally {
       setIsRetryingEmails(false);
+    }
+  };
+
+  // Inspect a specific job from history or cards
+  const handleInspectJob = async (job: SponsoredJobSummary) => {
+    setCurrentJob(job);
+    setActiveSubView("job-progress");
+    setJobItemPage(1);
+    setJobItemSearch("");
+    setJobItemStatusFilter("ALL");
+    try {
+      if (typeof window !== "undefined") {
+        sessionStorage.setItem("last_inspected_sponsored_job_id", job.id);
+      }
+      const res = await apiGet<{ status: string; data: SponsoredJobSummary }>(
+        `/api/admin/sponsored-passes/jobs/${job.id}`
+      );
+      if (res.data) {
+        setCurrentJob(res.data);
+      }
+    } catch {
+      // Keep existing job summary if fetch fails
     }
   };
 
@@ -590,16 +650,26 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
     link.click();
   };
 
+  // Safe helper accessors for job metrics (handles both backend DTO formats and guarantees numbers)
+  const jobTotalRows = currentJob?.totalRows ?? 0;
+  const jobValidRows = currentJob?.validRows ?? currentJob?.validCount ?? 0;
+  const jobInvalidRows = currentJob?.invalidRows ?? currentJob?.invalidCount ?? 0;
+  const jobDuplicateRows = currentJob?.duplicateRows ?? currentJob?.duplicateCount ?? 0;
+  const jobPassesIssued = currentJob?.passesIssued ?? currentJob?.issuedCount ?? 0;
+  const jobPassFailures = currentJob?.passFailures ?? currentJob?.failedIssuanceCount ?? 0;
+  const jobEmailsSent = currentJob?.emailsSent ?? currentJob?.emailSentCount ?? 0;
+  const jobEmailsRetrying = currentJob?.emailsAwaitingRetry ?? currentJob?.emailRetryingCount ?? 0;
+  const jobEmailsFailed = currentJob?.emailsPermanentlyFailed ?? currentJob?.emailFailedCount ?? 0;
+  const jobLastError = currentJob?.lastError ?? currentJob?.errorMessage ?? null;
+
   // Calculations for Job Progress
-  const passProgressPct = currentJob && currentJob.validRows > 0
-    ? Math.min(100, Math.round((currentJob.passesIssued / currentJob.validRows) * 100))
+  const passProgressPct = jobValidRows > 0
+    ? Math.min(100, Math.round((jobPassesIssued / jobValidRows) * 100))
     : 0;
 
-  const emailProcessedCount = currentJob
-    ? currentJob.emailsSent + currentJob.emailsPermanentlyFailed
-    : 0;
-  const emailProgressPct = currentJob && currentJob.passesIssued > 0
-    ? Math.min(100, Math.round((emailProcessedCount / currentJob.passesIssued) * 100))
+  const emailProcessedCount = jobEmailsSent + jobEmailsFailed;
+  const emailProgressPct = jobPassesIssued > 0
+    ? Math.min(100, Math.round((emailProcessedCount / jobPassesIssued) * 100))
     : 0;
 
   return (
@@ -637,13 +707,25 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
             <Button
               variant={activeSubView === "job-progress" ? "default" : "outline"}
               size="sm"
-              onClick={() => setActiveSubView("job-progress")}
+              onClick={async () => {
+                setActiveSubView("job-progress");
+                if (currentJob?.id) {
+                  try {
+                    const res = await apiGet<{ status: string; data: SponsoredJobSummary }>(
+                      `/api/admin/sponsored-passes/jobs/${currentJob.id}`
+                    );
+                    if (res.data) setCurrentJob(res.data);
+                  } catch {}
+                }
+              }}
               className={
                 activeSubView === "job-progress"
                   ? currentJob.status === "PROCESSING" || currentJob.status === "PENDING"
                     ? "bg-amber-500 text-black font-semibold hover:bg-amber-400"
                     : currentJob.status === "COMPLETED"
                     ? "bg-emerald-500 text-black font-semibold hover:bg-emerald-400"
+                    : currentJob.status === "COMPLETED_WITH_FAILURES"
+                    ? "bg-orange-500 text-black font-semibold hover:bg-orange-400"
                     : "bg-rose-500 text-white font-semibold hover:bg-rose-400"
                   : "border-white/10 text-white/70"
               }
@@ -652,10 +734,12 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
                 <RotateCw className="size-3.5 mr-1.5 animate-spin" />
               ) : currentJob.status === "COMPLETED" ? (
                 <CheckCircle2 className="size-3.5 mr-1.5" />
+              ) : currentJob.status === "COMPLETED_WITH_FAILURES" ? (
+                <AlertTriangle className="size-3.5 mr-1.5 text-black" />
               ) : (
-                <AlertTriangle className="size-3.5 mr-1.5" />
+                <XCircle className="size-3.5 mr-1.5" />
               )}
-              Active Job
+              {currentJob.status === "PROCESSING" || currentJob.status === "PENDING" ? "Active Job" : "View Job"}
             </Button>
           )}
 
@@ -953,7 +1037,7 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
               {/* Action Toolbar */}
               <div className="flex flex-wrap items-center gap-2">
                 {/* Resume button if failed or interrupted */}
-                {(currentJob.status === "FAILED" || (currentJob.passesIssued < currentJob.validRows && currentJob.status !== "PROCESSING")) && (
+                {(currentJob.status === "FAILED" || (jobPassesIssued < jobValidRows && currentJob.status !== "PROCESSING")) && (
                   <Button
                     onClick={() => handleResumeJob(currentJob.id)}
                     disabled={isResuming}
@@ -966,7 +1050,7 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
                 )}
 
                 {/* Retry emails button */}
-                {(currentJob.emailsPermanentlyFailed > 0 || currentJob.emailsAwaitingRetry > 0) && (
+                {(jobEmailsFailed > 0 || jobEmailsRetrying > 0) && (
                   <Button
                     onClick={() => handleRetryEmails(currentJob.id)}
                     disabled={isRetryingEmails}
@@ -975,12 +1059,12 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
                     className="border-amber-500/30 text-amber-300 hover:bg-amber-500/10 text-xs"
                   >
                     {isRetryingEmails ? <Loader2 className="size-3 mr-1.5 animate-spin" /> : <Mail className="size-3.5 mr-1.5" />}
-                    Retry Failed Emails ({currentJob.emailsPermanentlyFailed + currentJob.emailsAwaitingRetry})
+                    Retry Failed Emails ({jobEmailsFailed + jobEmailsRetrying})
                   </Button>
                 )}
 
                 {/* Download failures / review workbook */}
-                {(currentJob.passFailures > 0 || currentJob.emailsPermanentlyFailed > 0 || currentJob.invalidRows > 0 || currentJob.duplicateRows > 0) && (
+                {(jobPassFailures > 0 || jobEmailsFailed > 0 || jobInvalidRows > 0 || jobDuplicateRows > 0) && (
                   <Button
                     onClick={() => handleDownloadFailures(currentJob.id)}
                     size="sm"
@@ -1012,6 +1096,7 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
                   size="sm"
                   className="border-white/10 text-white/70 hover:text-white text-xs"
                 >
+                  <Upload className="size-3.5 mr-1.5" />
                   New Upload
                 </Button>
               </div>
@@ -1027,13 +1112,13 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
                     Pass Issuance
                   </span>
                   <span className="font-mono text-emerald-400 font-bold">
-                    {currentJob.passesIssued} / {currentJob.validRows} ({passProgressPct}%)
+                    {jobPassesIssued} / {jobValidRows} ({passProgressPct}%)
                   </span>
                 </div>
                 <Progress value={passProgressPct} className="h-2.5 bg-white/10" />
                 <p className="text-[11px] text-white/40">
-                  {currentJob.passesIssued === currentJob.validRows
-                    ? "All eligible passes committed to database."
+                  {jobPassesIssued === jobValidRows && jobValidRows > 0
+                    ? `All ${jobValidRows} eligible passes committed to database.${jobDuplicateRows > 0 ? ` (${jobDuplicateRows} duplicates skipped)` : ""}`
                     : "Processing bounded batches of 25 recipients inside transactional boundaries."}
                 </p>
               </div>
@@ -1046,58 +1131,68 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
                     Email Delivery Queue
                   </span>
                   <span className="font-mono text-amber-400 font-bold">
-                    {currentJob.emailsSent} Sent &bull; {currentJob.emailsPermanentlyFailed} Failed ({emailProgressPct}%)
+                    {jobEmailsSent} Sent &bull; {jobEmailsFailed} Failed ({emailProgressPct}%)
                   </span>
                 </div>
                 <Progress value={emailProgressPct} className="h-2.5 bg-white/10" />
                 <p className="text-[11px] text-white/40">
-                  {currentJob.emailsAwaitingRetry > 0
-                    ? `${currentJob.emailsAwaitingRetry} email(s) awaiting retry with exponential backoff.`
+                  {jobEmailsRetrying > 0
+                    ? `${jobEmailsRetrying} email(s) awaiting retry with exponential backoff.`
+                    : jobEmailsFailed > 0
+                    ? `${jobEmailsFailed} email(s) failed delivery due to provider rate limit.`
                     : "Decoupled delivery worker respects provider rate limits."}
                 </p>
               </div>
             </div>
 
             {/* Metrics Counters */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3">
               <div className="p-3 rounded-xl bg-white/[0.03] border border-white/10">
                 <span className="text-[11px] text-white/50 block font-medium">Total Rows</span>
-                <span className="text-xl font-bold text-white mt-0.5 block">{currentJob.totalRows}</span>
+                <span className="text-xl font-bold text-white mt-0.5 block">{jobTotalRows}</span>
+              </div>
+
+              <div className="p-3 rounded-xl bg-blue-500/10 border border-blue-500/20">
+                <span className="text-[11px] text-blue-400 block font-medium">Valid Recipients</span>
+                <span className="text-xl font-bold text-blue-300 mt-0.5 block">{jobValidRows}</span>
+                {jobDuplicateRows > 0 && (
+                  <span className="text-[10px] text-blue-400/70 block mt-0.5">({jobDuplicateRows} duplicates)</span>
+                )}
               </div>
 
               <div className="p-3 rounded-xl bg-emerald-500/10 border border-emerald-500/20">
                 <span className="text-[11px] text-emerald-400 block font-medium">Passes Issued</span>
-                <span className="text-xl font-bold text-emerald-300 mt-0.5 block">{currentJob.passesIssued}</span>
+                <span className="text-xl font-bold text-emerald-300 mt-0.5 block">{jobPassesIssued}</span>
               </div>
 
               <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20">
                 <span className="text-[11px] text-rose-400 block font-medium">Issuance Failures</span>
-                <span className="text-xl font-bold text-rose-300 mt-0.5 block">{currentJob.passFailures}</span>
+                <span className="text-xl font-bold text-rose-300 mt-0.5 block">{jobPassFailures}</span>
               </div>
 
               <div className="p-3 rounded-xl bg-cyan-500/10 border border-cyan-500/20">
                 <span className="text-[11px] text-cyan-400 block font-medium">Emails Sent</span>
-                <span className="text-xl font-bold text-cyan-300 mt-0.5 block">{currentJob.emailsSent}</span>
+                <span className="text-xl font-bold text-cyan-300 mt-0.5 block">{jobEmailsSent}</span>
               </div>
 
               <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/20">
                 <span className="text-[11px] text-amber-400 block font-medium">Emails Retrying</span>
-                <span className="text-xl font-bold text-amber-300 mt-0.5 block">{currentJob.emailsAwaitingRetry}</span>
+                <span className="text-xl font-bold text-amber-300 mt-0.5 block">{jobEmailsRetrying}</span>
               </div>
 
               <div className="p-3 rounded-xl bg-purple-500/10 border border-purple-500/20">
                 <span className="text-[11px] text-purple-400 block font-medium">Emails Failed</span>
-                <span className="text-xl font-bold text-purple-300 mt-0.5 block">{currentJob.emailsPermanentlyFailed}</span>
+                <span className="text-xl font-bold text-purple-300 mt-0.5 block">{jobEmailsFailed}</span>
               </div>
             </div>
 
             {/* Error Banner if any */}
-            {currentJob.lastError && (
+            {jobLastError && (
               <div className="p-3.5 rounded-lg bg-rose-500/10 border border-rose-500/20 flex items-start gap-2.5 text-xs text-rose-300">
                 <AlertTriangle className="size-4 shrink-0 text-rose-400 mt-0.5" />
                 <div>
                   <span className="font-semibold block">Job Warning / Error</span>
-                  <span>{currentJob.lastError}</span>
+                  <span>{jobLastError}</span>
                 </div>
               </div>
             )}
@@ -1360,12 +1455,12 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
                           </Badge>
                         </TableCell>
                         <TableCell className="font-mono text-white/80">{job.totalRows}</TableCell>
-                        <TableCell className="font-mono text-emerald-400 font-semibold">{job.passesIssued}</TableCell>
+                        <TableCell className="font-mono text-emerald-400 font-semibold">{job.passesIssued ?? job.issuedCount ?? 0}</TableCell>
                         <TableCell className="font-mono text-xs">
-                          <span className="text-cyan-400">{job.emailsSent}</span>
+                          <span className="text-cyan-400">{job.emailsSent ?? job.emailSentCount ?? 0}</span>
                           <span className="text-white/40"> / </span>
-                          <span className={job.emailsPermanentlyFailed > 0 ? "text-rose-400 font-bold" : "text-white/40"}>
-                            {job.emailsPermanentlyFailed}
+                          <span className={(job.emailsPermanentlyFailed ?? job.emailFailedCount ?? 0) > 0 ? "text-rose-400 font-bold" : "text-white/40"}>
+                            {job.emailsPermanentlyFailed ?? job.emailFailedCount ?? 0}
                           </span>
                         </TableCell>
                         <TableCell className="text-white/50">{new Date(job.createdAt).toLocaleString()}</TableCell>
@@ -1375,15 +1470,15 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
                               type="button"
                               variant="ghost"
                               size="sm"
-                              onClick={() => {
-                                setCurrentJob(job);
-                                setActiveSubView("job-progress");
-                              }}
+                              onClick={() => handleInspectJob(job)}
                               className="h-7 px-2.5 text-xs text-amber-400 hover:text-amber-300 hover:bg-amber-500/10"
                             >
                               Inspect
                             </Button>
-                            {(job.passFailures > 0 || job.emailsPermanentlyFailed > 0 || job.invalidRows > 0 || job.duplicateRows > 0) && (
+                            {((job.passFailures ?? job.failedIssuanceCount ?? 0) > 0 ||
+                              (job.emailsPermanentlyFailed ?? job.emailFailedCount ?? 0) > 0 ||
+                              (job.invalidRows ?? job.invalidCount ?? 0) > 0 ||
+                              (job.duplicateRows ?? job.duplicateCount ?? 0) > 0) && (
                               <Button
                                 type="button"
                                 variant="ghost"
