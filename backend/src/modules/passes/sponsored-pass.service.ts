@@ -376,6 +376,34 @@ export class SponsoredPassService {
       if (h.phone) dbPhoneMap.set(h.phone.trim(), h);
     }
 
+    // 5b. Database duplicate check against in-flight bulk jobs (PENDING or PROCESSING)
+    const inFlightItems = await prisma.sponsoredPassJobItem.findMany({
+      where: {
+        job: {
+          status: { in: ["PENDING", "PROCESSING"] },
+        },
+        OR: [
+          { email: { in: emailsToCheck, mode: "insensitive" } },
+          { cleanPhone: { in: phonesToCheck } },
+        ],
+      },
+      include: {
+        job: {
+          select: {
+            fileName: true,
+          },
+        },
+      },
+    });
+
+    const inFlightEmailMap = new Map<string, typeof inFlightItems[0]>();
+    const inFlightPhoneMap = new Map<string, typeof inFlightItems[0]>();
+
+    for (const item of inFlightItems) {
+      if (item.email) inFlightEmailMap.set(item.email.toLowerCase().trim(), item);
+      if (item.cleanPhone) inFlightPhoneMap.set(item.cleanPhone.trim(), item);
+    }
+
     let duplicateCount = 0;
     let validCount = 0;
     let invalidCount = 0;
@@ -389,6 +417,7 @@ export class SponsoredPassService {
       // Check DB collision
       const normEmail = row.email.toLowerCase().trim();
       const existing = dbEmailMap.get(normEmail) || dbPhoneMap.get(row.cleanPhone);
+      const existingInFlight = inFlightEmailMap.get(normEmail) || inFlightPhoneMap.get(row.cleanPhone);
 
       if (existing) {
         row.status = "DUPLICATE";
@@ -401,6 +430,16 @@ export class SponsoredPassService {
           ticketNumber: existing.ticketNumber,
           orderSource: existing.passPurchase.orderSource,
         };
+        rowErrors.push({
+          rowNumber: row.rowNumber,
+          name: row.name,
+          reason,
+        });
+        duplicateCount++;
+      } else if (existingInFlight) {
+        row.status = "DUPLICATE";
+        const reason = `Recipient is already queued in an active bulk job (${existingInFlight.job.fileName} [Job: ${existingInFlight.jobId}])`;
+        row.errors.push(reason);
         rowErrors.push({
           rowNumber: row.rowNumber,
           name: row.name,

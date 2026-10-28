@@ -206,7 +206,7 @@ export class PassEntryService {
 
     // 2. PassHolder Lookup (Unified lookup: QR token OR Ticket Number)
     // Supports case-insensitive ticket number input for manual entry fallback
-    const holder = await prisma.passHolder.findFirst({
+    let holder = await prisma.passHolder.findFirst({
       where: {
         OR: [
           { qrToken: queryStr },
@@ -219,10 +219,37 @@ export class PassEntryService {
             id: true,
             passNumber: true,
             status: true,
+            referenceType: true,
+            referenceName: true,
           },
         },
       },
     });
+
+    // Check if this pass holder was superseded by reconciliation and aliased to a canonical holder
+    if (
+      holder &&
+      holder.passPurchase?.referenceType === "CANONICAL_HOLDER_ID" &&
+      holder.passPurchase.referenceName
+    ) {
+      const canonicalHolder = await prisma.passHolder.findUnique({
+        where: { id: holder.passPurchase.referenceName },
+        include: {
+          passPurchase: {
+            select: {
+              id: true,
+              passNumber: true,
+              status: true,
+              referenceType: true,
+              referenceName: true,
+            },
+          },
+        },
+      });
+      if (canonicalHolder) {
+        holder = canonicalHolder;
+      }
+    }
 
     if (!holder) {
       return {

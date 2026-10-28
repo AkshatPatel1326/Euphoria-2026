@@ -84,18 +84,31 @@ export class SponsoredPassQueueService {
 
     const checksum = fileBuffer ? this.computeChecksum(fileBuffer) : null;
 
-    // Check for an active job with identical checksum to prevent accidental double-submission
+    // Check for an active job to prevent accidental concurrent bulk jobs
+    const activeJob = await prisma.sponsoredPassJob.findFirst({
+      where: {
+        status: { in: ["PENDING", "PROCESSING"] },
+      },
+    });
+
+    if (activeJob) {
+      throw new HttpError(
+        `Another bulk job is currently in progress (${activeJob.fileName} [Job ID: ${activeJob.id}, Status: ${activeJob.status}]). Please wait for it to complete or resume it before uploading a new file.`,
+        409
+      );
+    }
+
+    // Check for an identical file checksum in past jobs to prevent redundant uploads
     if (checksum) {
-      const activeJob = await prisma.sponsoredPassJob.findFirst({
+      const existingChecksumJob = await prisma.sponsoredPassJob.findFirst({
         where: {
           fileChecksum: checksum,
-          status: { in: ["PENDING", "PROCESSING"] },
         },
       });
 
-      if (activeJob) {
+      if (existingChecksumJob) {
         throw new HttpError(
-          `A bulk job for this exact file is already active (Job ID: ${activeJob.id}, Status: ${activeJob.status}). Please inspect or resume the existing job.`,
+          `A bulk job for this exact file was already created (Job ID: ${existingChecksumJob.id}, Status: ${existingChecksumJob.status}). Please inspect or manage the existing job.`,
           409
         );
       }
@@ -165,12 +178,31 @@ export class SponsoredPassQueueService {
     };
   }
 
+  private static isProcessingPasses = false;
+
   /**
    * 2. START / EXECUTE BATCHED PASS ISSUANCE
    * Processes the job in bounded, transactional chunks of rows.
    * Completely idempotent: if a row was already issued or exists in DB, it is safely recorded without duplication.
    */
   public static async processJobBatches(
+    jobId: string,
+    options?: { maxBatches?: number; processEmailsImmediately?: boolean }
+  ): Promise<JobSummary> {
+    if (this.isProcessingPasses) {
+      console.log(`[SPONSORED PASS QUEUE: LOCK] Another bulk pass creation job is currently executing. Deferring job ${jobId}.`);
+      return this.getJobSummary(jobId);
+    }
+
+    this.isProcessingPasses = true;
+    try {
+      return await this.executeJobBatchesInternal(jobId, options);
+    } finally {
+      this.isProcessingPasses = false;
+    }
+  }
+
+  private static async executeJobBatchesInternal(
     jobId: string,
     options?: { maxBatches?: number; processEmailsImmediately?: boolean }
   ): Promise<JobSummary> {
@@ -458,24 +490,53 @@ export class SponsoredPassQueueService {
       },
     }).catch(() => ({ count: 0 }));
 
-    // 2. Identify candidate items ready for dispatch
-    const candidates = await prisma.sponsoredPassJobItem.findMany({
-      where: {
-        ...(targetJobId ? { jobId: targetJobId } : {}),
-        issuanceStatus: "ISSUED",
-        emailDeliveryStatus: { in: ["QUEUED", "RETRYING"] },
-        passHolderId: { not: null },
-        OR: [
-          { nextEmailRetryAt: null },
-          { nextEmailRetryAt: { lte: now } },
-        ],
-      },
-      orderBy: { rowNumber: "asc" },
-      take: Math.min(50, Math.max(1, batchLimit)),
-      select: { id: true },
+    // 2. Atomically select, lock, and claim candidates using FOR UPDATE SKIP LOCKED
+    // This allows multiple concurrent workers to process disjoint batches with zero contention or double-sends.
+    const targetLimit = Math.min(50, Math.max(1, batchLimit));
+    const claimedRows = await prisma.$transaction(async (tx) => {
+      const lockedRows: Array<{ id: string }> = targetJobId
+        ? await tx.$queryRaw`
+            SELECT id FROM "SponsoredPassJobItem"
+            WHERE "jobId" = ${targetJobId}
+              AND "issuanceStatus" = 'ISSUED'
+              AND "emailDeliveryStatus" IN ('QUEUED', 'RETRYING')
+              AND "passHolderId" IS NOT NULL
+              AND ("nextEmailRetryAt" IS NULL OR "nextEmailRetryAt" <= ${now})
+            ORDER BY "rowNumber" ASC
+            LIMIT ${targetLimit}
+            FOR UPDATE SKIP LOCKED
+          `
+        : await tx.$queryRaw`
+            SELECT id FROM "SponsoredPassJobItem"
+            WHERE "issuanceStatus" = 'ISSUED'
+              AND "emailDeliveryStatus" IN ('QUEUED', 'RETRYING')
+              AND "passHolderId" IS NOT NULL
+              AND ("nextEmailRetryAt" IS NULL OR "nextEmailRetryAt" <= ${now})
+            ORDER BY "rowNumber" ASC
+            LIMIT ${targetLimit}
+            FOR UPDATE SKIP LOCKED
+          `;
+
+      if (!lockedRows || lockedRows.length === 0) {
+        return [];
+      }
+
+      const lockedIds = lockedRows.map((r) => r.id);
+
+      await tx.sponsoredPassJobItem.updateMany({
+        where: { id: { in: lockedIds } },
+        data: {
+          emailDeliveryStatus: "SENDING",
+        },
+      });
+
+      return tx.sponsoredPassJobItem.findMany({
+        where: { id: { in: lockedIds } },
+        orderBy: { rowNumber: "asc" },
+      });
     });
 
-    if (candidates.length === 0) {
+    if (claimedRows.length === 0) {
       const remainingQueuedCount = await prisma.sponsoredPassJobItem.count({
         where: {
           ...(targetJobId ? { jobId: targetJobId } : {}),
@@ -492,30 +553,6 @@ export class SponsoredPassQueueService {
         remainingQueuedCount,
       };
     }
-
-    const candidateIds = candidates.map((c) => c.id);
-
-    // 3. Atomically claim candidates: only rows still in QUEUED or RETRYING are claimed
-    // If another concurrent worker claimed them 1ms ago, updateMany skips them safely
-    const claimedRows = await prisma.$transaction(async (tx) => {
-      await tx.sponsoredPassJobItem.updateMany({
-        where: {
-          id: { in: candidateIds },
-          emailDeliveryStatus: { in: ["QUEUED", "RETRYING"] },
-        },
-        data: {
-          emailDeliveryStatus: "SENDING",
-        },
-      });
-
-      return tx.sponsoredPassJobItem.findMany({
-        where: {
-          id: { in: candidateIds },
-          emailDeliveryStatus: "SENDING",
-        },
-        orderBy: { rowNumber: "asc" },
-      });
-    });
 
     let sentCount = 0;
     let failedCount = 0;
@@ -680,6 +717,7 @@ export class SponsoredPassQueueService {
   /**
    * 5. RESUME INTERRUPTED JOBS
    * Called on server boot or admin action to resume any incomplete jobs.
+   * Chained sequentially to prevent concurrent issuance race conditions.
    */
   public static async resumeInterruptedJobs(): Promise<string[]> {
     const interruptedJobs = await prisma.sponsoredPassJob.findMany({
@@ -687,17 +725,22 @@ export class SponsoredPassQueueService {
         status: { in: ["PENDING", "PROCESSING"] },
       },
       select: { id: true, fileName: true },
+      orderBy: { createdAt: "asc" },
     });
 
     const resumedIds: string[] = [];
-    for (const job of interruptedJobs) {
-      console.log(`[SPONSORED PASS QUEUE: RESUMING] Resuming job ${job.id} (${job.fileName})`);
-      setImmediate(() => {
-        this.processJobBatches(job.id).catch((err) => {
-          console.error(`[SPONSORED PASS QUEUE: RESUME ERROR] Job ${job.id}:`, err);
-        });
+    if (interruptedJobs.length > 0) {
+      setImmediate(async () => {
+        for (const job of interruptedJobs) {
+          console.log(`[SPONSORED PASS QUEUE: RESUMING] Resuming job ${job.id} (${job.fileName})`);
+          try {
+            await this.processJobBatches(job.id);
+          } catch (err) {
+            console.error(`[SPONSORED PASS QUEUE: RESUME ERROR] Job ${job.id}:`, err);
+          }
+        }
       });
-      resumedIds.push(job.id);
+      resumedIds.push(...interruptedJobs.map((j) => j.id));
     }
 
     return resumedIds;
