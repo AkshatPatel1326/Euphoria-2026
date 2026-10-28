@@ -1262,6 +1262,7 @@ export class AdminService {
       search?: string;
       startDate?: string;
       endDate?: string;
+      entryType?: string;
     }
   ) {
     if (currentUser.role !== Role.ADMIN) {
@@ -1270,86 +1271,267 @@ export class AdminService {
 
     const page = Math.max(1, Number(query.page) || 1);
     const limit = Math.min(100, Math.max(1, Number(query.limit) || 25));
-    const skip = (page - 1) * limit;
 
-    const where: Prisma.PassEntryWhereInput = {};
+    const cleanType = (query.entryType || "").trim().toLowerCase();
+    const includePass = !cleanType || cleanType === "all" || cleanType === "festival" || cleanType === "festival_pass";
+    const includeEvent =
+      !cleanType ||
+      cleanType === "all" ||
+      cleanType === "event" ||
+      cleanType === "event_entry" ||
+      cleanType === "cultural-12" ||
+      cleanType === "cultural-11" ||
+      cleanType === "standup" ||
+      cleanType === "magic";
 
+    const passWhere: Prisma.PassEntryWhereInput = {};
+    const eventWhere: Prisma.EventEntryWhereInput = {};
+
+    // 1. Date Range Filter (Asia/Kolkata timezone)
     if (query.startDate || query.endDate) {
       const entryRange = this.parseKolkataDateRange(query.startDate, query.endDate);
       if (entryRange) {
-        where.enteredAt = entryRange;
+        passWhere.enteredAt = entryRange;
+        eventWhere.enteredAt = entryRange;
       }
     }
 
+    // 2. Specific Event Filter (from entryType)
+    if (cleanType === "cultural-12" || cleanType === "standup") {
+      eventWhere.eventId = "cultural-12";
+    } else if (cleanType === "cultural-11" || cleanType === "magic") {
+      eventWhere.eventId = "cultural-11";
+    }
+
+    // 3. Day Filter
     if (typeof query.day === "number" && !isNaN(query.day)) {
-      where.day = query.day;
+      passWhere.day = query.day;
+      if (query.day === 1) {
+        // Day 1 has Standup Comedy (28 Oct 2026)
+        if (!eventWhere.eventId) {
+          eventWhere.eventId = "cultural-12";
+        }
+      } else if (query.day === 3) {
+        // Day 3 has Magic Show (30 Oct 2026)
+        if (!eventWhere.eventId) {
+          eventWhere.eventId = "cultural-11";
+        }
+      } else {
+        // Day 2 or any other day: no event entries
+        eventWhere.id = "NONE";
+      }
     }
 
-    if (query.gate && query.gate.trim()) {
-      where.gate = query.gate.trim();
+    // 4. Gate Filter
+    if (query.gate && query.gate.trim() && query.gate !== "all") {
+      const gateStr = query.gate.trim();
+      passWhere.gate = gateStr;
+      eventWhere.gate = gateStr;
     }
 
+    // 5. Search Filter
     if (query.search && query.search.trim()) {
       const search = query.search.trim();
-      where.passHolder = {
+      passWhere.passHolder = {
         OR: [
           { fullName: { contains: search, mode: "insensitive" } },
           { ticketNumber: { contains: search, mode: "insensitive" } },
           { passPurchase: { passNumber: { contains: search, mode: "insensitive" } } },
         ],
       };
+
+      eventWhere.OR = [
+        { registration: { fullName: { contains: search, mode: "insensitive" } } },
+        { registration: { registrationNumber: { contains: search, mode: "insensitive" } } },
+        { registration: { email: { contains: search, mode: "insensitive" } } },
+        { event: { name: { contains: search, mode: "insensitive" } } },
+        { gate: { contains: search, mode: "insensitive" } },
+        { scannedBy: { contains: search, mode: "insensitive" } },
+        { scannerId: { contains: search, mode: "insensitive" } },
+      ];
     }
 
-    const [entries, total, totalAll, day1Count, day2Count, day3Count, gatesGroup] =
-      await Promise.all([
-        prisma.passEntry.findMany({
-          where,
-          skip,
-          take: limit,
-          orderBy: { enteredAt: "desc" },
-          select: {
-            id: true,
-            day: true,
-            enteredAt: true,
-            gate: true,
-            scannerId: true,
-            scannedBy: true,
-            passHolder: {
-              select: {
-                id: true,
-                fullName: true,
-                ticketNumber: true,
-                passPurchase: {
-                  select: {
-                    id: true,
-                    passNumber: true,
-                    status: true,
+    // Query counts, summary totals, and paginated records in parallel
+    const [
+      passTotal,
+      eventTotal,
+      passTotalAll,
+      passDay1Count,
+      passDay2Count,
+      passDay3Count,
+      eventTotalAll,
+      eventStandupCount,
+      eventMagicCount,
+      passGatesGroup,
+      eventGatesGroup,
+      passItems,
+      eventItems,
+    ] = await Promise.all([
+      includePass ? prisma.passEntry.count({ where: passWhere }) : 0,
+      includeEvent ? prisma.eventEntry.count({ where: eventWhere }) : 0,
+      prisma.passEntry.count(),
+      prisma.passEntry.count({ where: { day: 1 } }),
+      prisma.passEntry.count({ where: { day: 2 } }),
+      prisma.passEntry.count({ where: { day: 3 } }),
+      prisma.eventEntry.count(),
+      prisma.eventEntry.count({ where: { eventId: "cultural-12" } }),
+      prisma.eventEntry.count({ where: { eventId: "cultural-11" } }),
+      prisma.passEntry.groupBy({
+        by: ["gate"],
+        _count: { id: true },
+      }),
+      prisma.eventEntry.groupBy({
+        by: ["gate"],
+        _count: { id: true },
+      }),
+      includePass
+        ? prisma.passEntry.findMany({
+            where: passWhere,
+            take: page * limit,
+            orderBy: { enteredAt: "desc" },
+            select: {
+              id: true,
+              day: true,
+              enteredAt: true,
+              gate: true,
+              scannerId: true,
+              scannedBy: true,
+              passHolder: {
+                select: {
+                  id: true,
+                  fullName: true,
+                  ticketNumber: true,
+                  passPurchase: {
+                    select: {
+                      id: true,
+                      passNumber: true,
+                      status: true,
+                    },
                   },
                 },
               },
             },
-          },
-        }),
-        prisma.passEntry.count({ where }),
-        prisma.passEntry.count(),
-        prisma.passEntry.count({ where: { day: 1 } }),
-        prisma.passEntry.count({ where: { day: 2 } }),
-        prisma.passEntry.count({ where: { day: 3 } }),
-        prisma.passEntry.groupBy({
-          by: ["gate"],
-          _count: { id: true },
-        }),
-      ]);
+          })
+        : [],
+      includeEvent
+        ? prisma.eventEntry.findMany({
+            where: eventWhere,
+            take: page * limit,
+            orderBy: { enteredAt: "desc" },
+            select: {
+              id: true,
+              eventId: true,
+              enteredAt: true,
+              gate: true,
+              scannerId: true,
+              scannedBy: true,
+              event: {
+                select: {
+                  id: true,
+                  name: true,
+                  date: true,
+                  venue: true,
+                },
+              },
+              registration: {
+                select: {
+                  id: true,
+                  registrationNumber: true,
+                  fullName: true,
+                  email: true,
+                  status: true,
+                },
+              },
+            },
+          })
+        : [],
+    ]);
 
-    const gateBreakdown = gatesGroup
-      .filter((g) => g.gate !== null)
-      .map((g) => ({
-        gate: g.gate as string,
-        count: g._count.id,
-      }));
+    // Map PassEntry items to unified schema
+    const mappedPassEntries = passItems.map((p) => ({
+      id: p.id,
+      entryType: "FESTIVAL_PASS" as const,
+      day: p.day,
+      enteredAt: p.enteredAt.toISOString(),
+      gate: p.gate,
+      scannerId: p.scannerId,
+      scannedBy: p.scannedBy,
+      eventName: "Festival Pass",
+      passHolder: {
+        id: p.passHolder.id,
+        fullName: p.passHolder.fullName,
+        ticketNumber: p.passHolder.ticketNumber,
+        passPurchase: {
+          id: p.passHolder.passPurchase.id,
+          passNumber: p.passHolder.passPurchase.passNumber,
+          status: p.passHolder.passPurchase.status,
+        },
+      },
+    }));
+
+    // Map EventEntry items to unified schema
+    const mappedEventEntries = eventItems.map((e) => {
+      const eventDay = e.eventId === "cultural-12" ? 1 : e.eventId === "cultural-11" ? 3 : 1;
+      const isStandup = e.eventId === "cultural-12";
+      const displayName = isStandup ? "Standup Comedy Pass" : "Magic Show Pass";
+
+      return {
+        id: e.id,
+        entryType: "EVENT_ENTRY" as const,
+        day: eventDay,
+        enteredAt: e.enteredAt.toISOString(),
+        gate: e.gate,
+        scannerId: e.scannerId,
+        scannedBy: e.scannedBy,
+        eventName: e.event?.name || displayName,
+        eventRegistration: {
+          id: e.registration.id,
+          registrationNumber: e.registration.registrationNumber,
+          fullName: e.registration.fullName,
+          email: e.registration.email,
+          eventId: e.eventId,
+          eventName: e.event?.name || displayName,
+          eventDate: e.event?.date || "",
+          eventVenue: e.event?.venue || "",
+          status: e.registration.status,
+        },
+        passHolder: {
+          id: e.registration.id,
+          fullName: e.registration.fullName,
+          ticketNumber: e.registration.registrationNumber,
+          passPurchase: {
+            id: e.registration.id,
+            passNumber: displayName,
+            status: e.registration.status,
+          },
+        },
+      };
+    });
+
+    // Merge and sort combined records strictly by enteredAt descending
+    const combined = [...mappedPassEntries, ...mappedEventEntries].sort((a, b) => {
+      return new Date(b.enteredAt).getTime() - new Date(a.enteredAt).getTime();
+    });
+
+    const startIndex = (page - 1) * limit;
+    const paginatedEntries = combined.slice(startIndex, startIndex + limit);
+    const total = passTotal + eventTotal;
+
+    // Combined Gate Breakdown (combining PassEntry and EventEntry gates without double-counting)
+    const gateMap = new Map<string, number>();
+    for (const g of passGatesGroup) {
+      if (g.gate) gateMap.set(g.gate, (gateMap.get(g.gate) || 0) + g._count.id);
+    }
+    for (const g of eventGatesGroup) {
+      if (g.gate) gateMap.set(g.gate, (gateMap.get(g.gate) || 0) + g._count.id);
+    }
+    const gateBreakdown = Array.from(gateMap.entries()).map(([gate, count]) => ({
+      gate,
+      count,
+    }));
 
     return {
-      entries,
+      entries: paginatedEntries,
       pagination: {
         page,
         limit,
@@ -1357,10 +1539,14 @@ export class AdminService {
         totalPages: Math.ceil(total / limit) || 1,
       },
       summary: {
-        totalAll,
-        day1Count,
-        day2Count,
-        day3Count,
+        totalAll: passTotalAll + eventTotalAll,
+        day1Count: passDay1Count + eventStandupCount,
+        day2Count: passDay2Count,
+        day3Count: passDay3Count + eventMagicCount,
+        festivalPassCount: passTotalAll,
+        eventEntryCount: eventTotalAll,
+        standupCount: eventStandupCount,
+        magicCount: eventMagicCount,
         gates: gateBreakdown,
       },
     };

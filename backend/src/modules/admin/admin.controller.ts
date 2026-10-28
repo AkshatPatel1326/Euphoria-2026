@@ -868,6 +868,10 @@ export const getPassEntriesHandler = async (
       typeof req.query.endDate === "string" && req.query.endDate.trim()
         ? req.query.endDate.trim()
         : undefined;
+    const entryType =
+      typeof req.query.entryType === "string" && req.query.entryType.trim() && req.query.entryType !== "all"
+        ? req.query.entryType.trim()
+        : undefined;
 
     const result = await AdminService.getPassEntries(req.user, {
       page,
@@ -877,6 +881,7 @@ export const getPassEntriesHandler = async (
       search,
       startDate,
       endDate,
+      entryType,
     });
 
     res.status(200).json({

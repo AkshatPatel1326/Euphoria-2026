@@ -41,11 +41,13 @@ import {
 
 interface PassEntryRecord {
   id: string;
+  entryType: "FESTIVAL_PASS" | "EVENT_ENTRY";
   day: number;
   enteredAt: string;
   gate?: string | null;
   scannerId?: string | null;
   scannedBy?: string | null;
+  eventName?: string;
   passHolder: {
     id: string;
     fullName: string;
@@ -55,6 +57,17 @@ interface PassEntryRecord {
       passNumber: string;
       status: string;
     };
+  };
+  eventRegistration?: {
+    id: string;
+    registrationNumber: string;
+    fullName: string;
+    email?: string;
+    eventId: string;
+    eventName: string;
+    eventDate?: string;
+    eventVenue?: string;
+    status: string;
   };
 }
 
@@ -73,6 +86,10 @@ interface PassEntriesResponse {
       day1Count: number;
       day2Count: number;
       day3Count: number;
+      festivalPassCount?: number;
+      eventEntryCount?: number;
+      standupCount?: number;
+      magicCount?: number;
       gates: { gate: string; count: number }[];
     };
   };
@@ -91,11 +108,15 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
     total: 0,
     totalPages: 1,
   });
-  const [summary, setSummary] = useState({
+  const [summary, setSummary] = useState<PassEntriesResponse["data"]["summary"]>({
     totalAll: 0,
     day1Count: 0,
     day2Count: 0,
     day3Count: 0,
+    festivalPassCount: 0,
+    eventEntryCount: 0,
+    standupCount: 0,
+    magicCount: 0,
     gates: [] as { gate: string; count: number }[],
   });
 
@@ -106,6 +127,7 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
   const [search, setSearch] = useState("");
   const [selectedDay, setSelectedDay] = useState<string>("all");
   const [selectedGate, setSelectedGate] = useState<string>("all");
+  const [selectedType, setSelectedType] = useState<string>("all");
   const [dateRange, setDateRange] = useState<DateRangeValue>({ startDate: "", endDate: "" });
 
   const fetchEntries = useCallback(async () => {
@@ -122,6 +144,9 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
       }
       if (selectedGate !== "all") {
         params.set("gate", selectedGate);
+      }
+      if (selectedType !== "all") {
+        params.set("entryType", selectedType);
       }
       if (dateRange.startDate) {
         params.set("startDate", dateRange.startDate);
@@ -140,7 +165,7 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
       setIsLoading(false);
       setIsRefreshing(false);
     }
-  }, [pagination.page, pagination.limit, search, selectedDay, selectedGate, dateRange]);
+  }, [pagination.page, pagination.limit, search, selectedDay, selectedGate, selectedType, dateRange]);
 
   useEffect(() => {
     if (isAdmin) {
@@ -157,6 +182,7 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
     setSearch("");
     setSelectedDay("all");
     setSelectedGate("all");
+    setSelectedType("all");
     setDateRange({ startDate: "", endDate: "" });
     setPagination((prev) => ({ ...prev, page: 1 }));
   };
@@ -165,6 +191,7 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
     search.trim() !== "" ||
     selectedDay !== "all" ||
     selectedGate !== "all" ||
+    selectedType !== "all" ||
     Boolean(dateRange.startDate || dateRange.endDate);
 
   // Gate options dynamically gathered from summary + standard gates
@@ -185,10 +212,10 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
         <div>
           <h2 className="text-xl font-bold tracking-tight text-white flex items-center gap-2">
             <DoorOpen className="size-5 text-cyan-400" />
-            Festival Pass Entry Records & Gate Monitoring
+            Gate Entry Records & Attendee Admissions
           </h2>
           <p className="text-xs text-white/50 mt-1">
-            Real-time audit log of all admitted festival pass holders across festival days and gates.
+            Real-time audit log of all admitted attendees across festival passes, cultural events (Standup & Magic Show), and gates.
           </p>
         </div>
 
@@ -213,50 +240,43 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
           <div className="mt-2 flex items-baseline justify-between">
             <span className="text-2xl font-black text-cyan-300">{summary.totalAll}</span>
             <Badge variant="outline" className="text-[10px] border-cyan-500/30 text-cyan-400 bg-cyan-500/10">
-              All Days
+              All Admissions
             </Badge>
           </div>
         </Card>
 
         <Card className="border border-white/[0.08] bg-[#16112c] p-4 shadow-lg">
           <span className="text-[11px] font-bold uppercase tracking-wider text-white/50 block">
-            {day2Config?.name || "Day 2"} Entries
+            Standup Comedy (Day 1)
+          </span>
+          <div className="mt-2 flex items-baseline justify-between">
+            <span className="text-2xl font-black text-amber-300">{summary.standupCount ?? summary.day1Count}</span>
+            <Badge variant="outline" className="text-[10px] border-amber-500/30 text-amber-400 bg-amber-500/10">
+              28 Oct Active
+            </Badge>
+          </div>
+        </Card>
+
+        <Card className="border border-white/[0.08] bg-[#16112c] p-4 shadow-lg">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-white/50 block">
+            {day2Config?.name || "Day 2"} Pass Entries
           </span>
           <div className="mt-2 flex items-baseline justify-between">
             <span className="text-2xl font-black text-emerald-300">{summary.day2Count}</span>
             <Badge variant="outline" className="text-[10px] border-emerald-500/30 text-emerald-400 bg-emerald-500/10">
-              Active
+              29 Oct
             </Badge>
           </div>
         </Card>
 
         <Card className="border border-white/[0.08] bg-[#16112c] p-4 shadow-lg">
           <span className="text-[11px] font-bold uppercase tracking-wider text-white/50 block">
-            {day3Config?.name || "Day 3"} Entries
+            {day3Config?.name || "Day 3"} Admissions
           </span>
           <div className="mt-2 flex items-baseline justify-between">
-            <span className="text-2xl font-black text-emerald-300">{summary.day3Count}</span>
-            <Badge variant="outline" className="text-[10px] border-emerald-500/30 text-emerald-400 bg-emerald-500/10">
-              Active
-            </Badge>
-          </div>
-        </Card>
-
-        <Card className="border border-white/[0.08] bg-[#16112c] p-4 shadow-lg">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-white/50 block">
-            {day1Config?.name || "Day 1"} Entries
-          </span>
-          <div className="mt-2 flex items-baseline justify-between">
-            <span className="text-2xl font-black text-purple-300">{summary.day1Count}</span>
-            <Badge
-              variant="outline"
-              className={
-                day1Config?.isActive
-                  ? "text-[10px] border-emerald-500/30 text-emerald-400 bg-emerald-500/10"
-                  : "text-[10px] border-amber-500/30 text-amber-400 bg-amber-500/10"
-              }
-            >
-              {day1Config?.isActive ? "Active" : "Decision Pending"}
+            <span className="text-2xl font-black text-blue-300">{summary.day3Count}</span>
+            <Badge variant="outline" className="text-[10px] border-blue-500/30 text-blue-400 bg-blue-500/10">
+              30 Oct
             </Badge>
           </div>
         </Card>
@@ -274,13 +294,34 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
                 setSearch(e.target.value);
                 setPagination((p) => ({ ...p, page: 1 }));
               }}
-              placeholder="Search by Ticket Number, Holder Name, Pass ID..."
+              placeholder="Search by Ticket / Reg No, Attendee Name, Event, Gate, Staff..."
               className="pl-9 bg-[#140f26] border-white/10 text-white text-xs h-9 placeholder:text-white/30"
             />
           </div>
 
+          {/* Admission Type Filter */}
+          <div className="w-full md:w-44">
+            <Select
+              value={selectedType}
+              onValueChange={(val) => {
+                setSelectedType(val);
+                setPagination((p) => ({ ...p, page: 1 }));
+              }}
+            >
+              <SelectTrigger className="w-full bg-[#140f26] border-white/10 text-white text-xs h-9">
+                <SelectValue placeholder="All Pass Types" />
+              </SelectTrigger>
+              <SelectContent className="bg-[#140f26] border-white/10 text-white">
+                <SelectItem value="all">All Pass Types</SelectItem>
+                <SelectItem value="cultural-12">Standup Comedy</SelectItem>
+                <SelectItem value="cultural-11">Magic Show</SelectItem>
+                <SelectItem value="festival">Festival Pass</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
           {/* Day Filter */}
-          <div className="w-full md:w-52">
+          <div className="w-full md:w-48">
             <Select
               value={selectedDay}
               onValueChange={(val) => {
@@ -294,16 +335,16 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
               <SelectContent className="bg-[#140f26] border-white/10 text-white">
                 <SelectItem value="all">All Festival Dates</SelectItem>
                 <SelectItem value="1">
-                  {day1Config?.name || "Day 1"} {day1Config?.isActive ? "(Active)" : "(Decision Pending)"}
+                  28 Oct (Day 1 / Standup)
                 </SelectItem>
-                <SelectItem value="2">{day2Config?.name || "Day 2"} (Active)</SelectItem>
-                <SelectItem value="3">{day3Config?.name || "Day 3"} (Active)</SelectItem>
+                <SelectItem value="2">29 Oct (Day 2 / Pass Active)</SelectItem>
+                <SelectItem value="3">30 Oct (Day 3 / Pass & Magic)</SelectItem>
               </SelectContent>
             </Select>
           </div>
 
           {/* Gate Filter */}
-          <div className="w-full md:w-40">
+          <div className="w-full md:w-36">
             <Select
               value={selectedGate}
               onValueChange={(val) => {
@@ -362,10 +403,13 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
                 #
               </TableHead>
               <TableHead className="text-[11px] font-bold uppercase tracking-wider text-white/50">
-                Ticket Number
+                Admission Type
               </TableHead>
               <TableHead className="text-[11px] font-bold uppercase tracking-wider text-white/50">
-                Pass Holder
+                Ticket / Reg No.
+              </TableHead>
+              <TableHead className="text-[11px] font-bold uppercase tracking-wider text-white/50">
+                Attendee & Pass Details
               </TableHead>
               <TableHead className="text-[11px] font-bold uppercase tracking-wider text-white/50 text-center">
                 Festival Date
@@ -377,7 +421,7 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
                 Entry Timestamp
               </TableHead>
               <TableHead className="text-[11px] font-bold uppercase tracking-wider text-white/50">
-                Scanner / Operator
+                Scanner / Staff
               </TableHead>
             </TableRow>
           </TableHeader>
@@ -385,7 +429,7 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
           <TableBody className="divide-y divide-white/[0.05]">
             {isLoading ? (
               <TableRow>
-                <TableCell colSpan={7} className="py-16 text-center">
+                <TableCell colSpan={8} className="py-16 text-center">
                   <div className="flex flex-col items-center justify-center gap-2">
                     <Loader2 className="size-6 animate-spin text-cyan-400" />
                     <span className="text-xs text-white/50">Loading entry records...</span>
@@ -394,7 +438,7 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
               </TableRow>
             ) : entries.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={7} className="py-16 text-center">
+                <TableCell colSpan={8} className="py-16 text-center">
                   <div className="flex flex-col items-center justify-center gap-2">
                     <div className="size-12 rounded-xl bg-white/[0.04] border border-white/[0.08] flex items-center justify-center text-white/30">
                       <DoorOpen className="size-6" />
@@ -403,7 +447,7 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
                     <p className="text-xs text-white/40 max-w-sm">
                       {hasActiveFilters
                         ? "No admissions match your selected search query or filters."
-                        : "No festival pass holders have been scanned at gates yet."}
+                        : "No attendees have been scanned at gates yet."}
                     </p>
                   </div>
                 </TableCell>
@@ -411,27 +455,62 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
             ) : (
               entries.map((entry, idx) => {
                 const rowNum = (pagination.page - 1) * pagination.limit + idx + 1;
+                const isEvent = entry.entryType === "EVENT_ENTRY";
+                const isStandup =
+                  isEvent &&
+                  (entry.eventRegistration?.eventId === "cultural-12" ||
+                    Boolean(entry.eventName?.toLowerCase().includes("standup")));
+                const isMagic =
+                  isEvent &&
+                  (entry.eventRegistration?.eventId === "cultural-11" ||
+                    Boolean(entry.eventName?.toLowerCase().includes("magic")));
+                const identifier = isEvent
+                  ? entry.eventRegistration?.registrationNumber || entry.passHolder?.ticketNumber || "N/A"
+                  : entry.passHolder?.ticketNumber || "N/A";
+                const attendeeName = isEvent
+                  ? entry.eventRegistration?.fullName || entry.passHolder?.fullName
+                  : entry.passHolder?.fullName;
+
                 return (
                   <TableRow key={entry.id} className="hover:bg-white/[0.02] border-white/[0.05] transition-colors">
                     <TableCell className="text-xs text-white/40 text-center font-mono">
                       {rowNum}
                     </TableCell>
 
-                    {/* Ticket Number */}
+                    {/* Admission Type */}
                     <TableCell>
-                      <span className="font-mono text-xs font-semibold text-cyan-300 bg-cyan-500/10 border border-cyan-500/20 px-2 py-0.5 rounded">
-                        {entry.passHolder?.ticketNumber || "N/A"}
+                      {isStandup ? (
+                        <Badge className="bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[10px] font-bold whitespace-nowrap">
+                          Standup Comedy
+                        </Badge>
+                      ) : isMagic ? (
+                        <Badge className="bg-purple-500/15 text-purple-300 border border-purple-500/30 text-[10px] font-bold whitespace-nowrap">
+                          Magic Show
+                        </Badge>
+                      ) : (
+                        <Badge className="bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 text-[10px] font-bold whitespace-nowrap">
+                          Festival Pass
+                        </Badge>
+                      )}
+                    </TableCell>
+
+                    {/* Ticket / Registration Number */}
+                    <TableCell>
+                      <span className="font-mono text-xs font-semibold text-cyan-300 bg-cyan-500/10 border border-cyan-500/20 px-2 py-0.5 rounded select-all whitespace-nowrap">
+                        {identifier}
                       </span>
                     </TableCell>
 
-                    {/* Pass Holder */}
+                    {/* Attendee */}
                     <TableCell>
                       <div className="space-y-0.5">
                         <span className="font-semibold text-xs text-white block">
-                          {entry.passHolder?.fullName}
+                          {attendeeName}
                         </span>
-                        <span className="text-[10px] text-white/40 font-mono">
-                          Order: {entry.passHolder?.passPurchase?.passNumber}
+                        <span className="text-[10px] text-white/40 block truncate max-w-[200px]" title={isEvent ? entry.eventName || "Event Pass" : `Order: ${entry.passHolder?.passPurchase?.passNumber}`}>
+                          {isEvent
+                            ? entry.eventName || "Event Pass"
+                            : `Order: ${entry.passHolder?.passPurchase?.passNumber}`}
                         </span>
                       </div>
                     </TableCell>
@@ -448,13 +527,17 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
                             : "bg-blue-500/10 border-blue-500/30 text-blue-400"
                         }`}
                       >
-                        {validityDays.find((d) => d.day === entry.day)?.name || `Day ${entry.day}`}
+                        {entry.day === 1
+                          ? "28 Oct (Day 1)"
+                          : entry.day === 2
+                          ? "29 Oct (Day 2)"
+                          : "30 Oct (Day 3)"}
                       </Badge>
                     </TableCell>
 
                     {/* Gate */}
                     <TableCell>
-                      <span className="text-xs text-white/80 flex items-center gap-1.5 font-medium">
+                      <span className="text-xs text-white/80 flex items-center gap-1.5 font-medium whitespace-nowrap">
                         <DoorOpen className="size-3 text-cyan-400" />
                         {entry.gate || "Gate 1"}
                       </span>
@@ -462,16 +545,18 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
 
                     {/* Entry Timestamp */}
                     <TableCell>
-                      <div className="text-xs text-white/80 space-y-0.5">
+                      <div className="text-xs text-white/80 space-y-0.5 whitespace-nowrap">
                         <p className="font-medium">
-                          {new Date(entry.enteredAt).toLocaleDateString(undefined, {
+                          {new Date(entry.enteredAt).toLocaleDateString("en-IN", {
+                            timeZone: "Asia/Kolkata",
                             month: "short",
                             day: "numeric",
                             year: "numeric",
                           })}
                         </p>
                         <p className="text-[10px] text-white/40">
-                          {new Date(entry.enteredAt).toLocaleTimeString(undefined, {
+                          {new Date(entry.enteredAt).toLocaleTimeString("en-IN", {
+                            timeZone: "Asia/Kolkata",
                             hour: "2-digit",
                             minute: "2-digit",
                             second: "2-digit",
@@ -484,8 +569,8 @@ export function AdminEntryRecordsTab({ isAdmin }: { isAdmin: boolean }) {
                     <TableCell>
                       <div className="flex items-center gap-1.5 text-xs text-white/70">
                         <ShieldCheck className="size-3.5 text-cyan-400 shrink-0" />
-                        <span className="truncate max-w-[150px] font-medium" title={entry.scannedBy || "Scanner Staff"}>
-                          {entry.scannedBy || "Scanner Staff"}
+                        <span className="truncate max-w-[150px] font-medium" title={entry.scannedBy || entry.scannerId || "Scanner Staff"}>
+                          {entry.scannedBy || entry.scannerId || "Scanner Staff"}
                         </span>
                       </div>
                     </TableCell>
