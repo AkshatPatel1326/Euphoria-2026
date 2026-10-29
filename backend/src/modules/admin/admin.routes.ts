@@ -35,6 +35,7 @@ import {
   getSponsoredPassJobHandler,
   getSponsoredPassJobItemsHandler,
   resumeSponsoredPassJobHandler,
+  cancelSponsoredPassJobHandler,
   retrySponsoredPassJobEmailsHandler,
   exportSponsoredPassJobFailuresHandler,
   listSponsoredPassJobsHandler,
@@ -514,6 +515,12 @@ router.post(
   "/sponsored-passes/jobs/:id/resume",
   requireRole(Role.ADMIN),
   resumeSponsoredPassJobHandler
+);
+
+router.post(
+  "/sponsored-passes/jobs/:id/cancel",
+  requireRole(Role.ADMIN),
+  cancelSponsoredPassJobHandler
 );
 
 router.post(

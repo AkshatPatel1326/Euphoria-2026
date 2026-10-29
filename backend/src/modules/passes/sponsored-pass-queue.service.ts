@@ -26,6 +26,7 @@ export interface JobSummary {
   duplicateCount: number;
   issuedCount: number;
   failedIssuanceCount: number;
+  cancelledCount?: number;
   emailQueuedCount: number;
   emailSentCount: number;
   emailFailedCount: number;
@@ -98,11 +99,12 @@ export class SponsoredPassQueueService {
       );
     }
 
-    // Check for an identical file checksum in past jobs to prevent redundant uploads
+    // Check for an identical file checksum in past active or completed jobs to prevent redundant uploads
     if (checksum) {
       const existingChecksumJob = await prisma.sponsoredPassJob.findFirst({
         where: {
           fileChecksum: checksum,
+          status: { not: "CANCELLED" },
         },
       });
 
@@ -214,7 +216,7 @@ export class SponsoredPassQueueService {
       throw new HttpError(`Job not found: ${jobId}`, 404);
     }
 
-    if (job.status === "COMPLETED") {
+    if (job.status === "COMPLETED" || job.status === "COMPLETED_WITH_FAILURES" || job.status === "CANCELLED") {
       return this.getJobSummary(jobId);
     }
 
@@ -254,6 +256,15 @@ export class SponsoredPassQueueService {
     const maxBatches = options?.maxBatches || 999999;
 
     while (batchesProcessed < maxBatches) {
+      // Concurrency check: Abort immediately if the job has been cancelled or completed
+      const checkJob = await prisma.sponsoredPassJob.findUnique({
+        where: { id: jobId },
+        select: { status: true },
+      });
+      if (checkJob?.status === "CANCELLED" || checkJob?.status === "COMPLETED" || checkJob?.status === "COMPLETED_WITH_FAILURES") {
+        break;
+      }
+
       // Find next batch of pending valid items
       const pendingItems = await prisma.sponsoredPassJobItem.findMany({
         where: {
@@ -425,23 +436,31 @@ export class SponsoredPassQueueService {
       },
     });
 
-    const finalStatus = remainingPending === 0 ? "COMPLETED" : "PROCESSING";
-    await prisma.sponsoredPassJob.update({
+    const currentJobState = await prisma.sponsoredPassJob.findUnique({
       where: { id: jobId },
-      data: {
-        status: finalStatus,
-        completedAt: finalStatus === "COMPLETED" ? new Date() : null,
-      },
+      select: { status: true },
     });
 
-    // Trigger asynchronous email processing if passes were issued
-    if (options?.processEmailsImmediately !== false) {
-      // Run email delivery queue in background (fire-and-forget without blocking response)
-      setImmediate(() => {
-        this.processJobEmailQueue(jobId).catch((err) => {
-          console.error(`[SPONSORED PASS QUEUE: EMAIL WORKER ERROR] Job ${jobId}:`, err);
-        });
+    // Never overwrite status if job was cancelled
+    if (currentJobState?.status !== "CANCELLED") {
+      const finalStatus = remainingPending === 0 ? "COMPLETED" : "PROCESSING";
+      await prisma.sponsoredPassJob.update({
+        where: { id: jobId },
+        data: {
+          status: finalStatus,
+          completedAt: finalStatus === "COMPLETED" ? new Date() : null,
+        },
       });
+
+      // Trigger asynchronous email processing if passes were issued
+      if (options?.processEmailsImmediately !== false) {
+        // Run email delivery queue in background (fire-and-forget without blocking response)
+        setImmediate(() => {
+          this.processJobEmailQueue(jobId).catch((err) => {
+            console.error(`[SPONSORED PASS QUEUE: EMAIL WORKER ERROR] Job ${jobId}:`, err);
+          });
+        });
+      }
     }
 
     return this.getJobSummary(jobId);
@@ -618,7 +637,7 @@ export class SponsoredPassQueueService {
 
     // 4. Update metrics and completed status on all affected jobs
     for (const jId of affectedJobIds) {
-      const [totalSent, totalFailed, totalQueued, remainingPasses] = await Promise.all([
+      const [totalSent, totalFailed, totalQueued, remainingPasses, currentJobRecord] = await Promise.all([
         prisma.sponsoredPassJobItem.count({ where: { jobId: jId, emailDeliveryStatus: "SENT" } }),
         prisma.sponsoredPassJobItem.count({ where: { jobId: jId, emailDeliveryStatus: "FAILED" } }),
         prisma.sponsoredPassJobItem.count({
@@ -627,9 +646,15 @@ export class SponsoredPassQueueService {
         prisma.sponsoredPassJobItem.count({
           where: { jobId: jId, issuanceStatus: "PENDING", validationStatus: "VALID" },
         }),
+        prisma.sponsoredPassJob.findUnique({
+          where: { id: jId },
+          select: { status: true },
+        }),
       ]);
 
-      const isCompleted = remainingPasses === 0 && totalQueued === 0;
+      const isCancelled = currentJobRecord?.status === "CANCELLED";
+      const isCompleted = !isCancelled && remainingPasses === 0 && totalQueued === 0;
+
       await prisma.sponsoredPassJob.update({
         where: { id: jId },
         data: {
@@ -715,6 +740,77 @@ export class SponsoredPassQueueService {
   }
 
   /**
+   * 4B. CANCEL BULK JOB
+   * Atomically and safely cancels a pending or processing bulk job.
+   * - Unprocessed (issuanceStatus = 'PENDING') items are marked as CANCELLED.
+   * - Already issued passes, tickets, and sent emails are strictly preserved.
+   * - Idempotent and concurrency-safe.
+   */
+  public static async cancelJob(
+    jobId: string,
+    adminUser?: { id?: string; email?: string }
+  ): Promise<JobSummary> {
+    const job = await prisma.sponsoredPassJob.findUnique({
+      where: { id: jobId },
+    });
+
+    if (!job) {
+      throw new HttpError(`Job not found: ${jobId}`, 404);
+    }
+
+    if (job.status === "COMPLETED" || job.status === "COMPLETED_WITH_FAILURES") {
+      throw new HttpError("Cannot cancel an already completed job.", 400);
+    }
+
+    if (job.status === "CANCELLED") {
+      return this.getJobSummary(jobId);
+    }
+
+    const cancelReason = adminUser?.email
+      ? `Cancelled by administrator (${adminUser.email})`
+      : "Cancelled by administrator";
+
+    await prisma.$transaction(async (tx) => {
+      const current = await tx.sponsoredPassJob.findUnique({
+        where: { id: jobId },
+      });
+
+      if (!current) throw new HttpError(`Job not found: ${jobId}`, 404);
+      if (current.status === "COMPLETED" || current.status === "COMPLETED_WITH_FAILURES") {
+        throw new HttpError("Cannot cancel an already completed job.", 400);
+      }
+      if (current.status === "CANCELLED") return;
+
+      // 1. Mark unprocessed PENDING items as CANCELLED
+      await tx.sponsoredPassJobItem.updateMany({
+        where: {
+          jobId,
+          issuanceStatus: "PENDING",
+        },
+        data: {
+          issuanceStatus: "CANCELLED",
+          emailDeliveryStatus: "CANCELLED",
+          issuanceError: `${cancelReason} before pass creation.`,
+        },
+      });
+
+      // 2. Mark the job itself as CANCELLED
+      await tx.sponsoredPassJob.update({
+        where: { id: jobId },
+        data: {
+          status: "CANCELLED",
+          errorMessage: cancelReason,
+          completedAt: new Date(),
+          ...(adminUser?.email && !current.adminEmail ? { adminEmail: adminUser.email } : {}),
+          ...(adminUser?.id && !current.adminUserId ? { adminUserId: adminUser.id } : {}),
+        },
+      });
+    });
+
+    return this.getJobSummary(jobId);
+  }
+
+  /**
    * 5. RESUME INTERRUPTED JOBS
    * Called on server boot or admin action to resume any incomplete jobs.
    * Chained sequentially to prevent concurrent issuance race conditions.
@@ -759,6 +855,7 @@ export class SponsoredPassQueueService {
     const [
       issuedCount,
       failedIssuanceCount,
+      cancelledCount,
       emailSentCount,
       emailFailedCount,
       emailRetryingCount,
@@ -767,6 +864,7 @@ export class SponsoredPassQueueService {
     ] = await Promise.all([
       prisma.sponsoredPassJobItem.count({ where: { jobId, issuanceStatus: "ISSUED" } }),
       prisma.sponsoredPassJobItem.count({ where: { jobId, issuanceStatus: "FAILED" } }),
+      prisma.sponsoredPassJobItem.count({ where: { jobId, issuanceStatus: "CANCELLED" } }),
       prisma.sponsoredPassJobItem.count({ where: { jobId, emailDeliveryStatus: "SENT" } }),
       prisma.sponsoredPassJobItem.count({ where: { jobId, emailDeliveryStatus: "FAILED" } }),
       prisma.sponsoredPassJobItem.count({ where: { jobId, emailDeliveryStatus: "RETRYING" } }),
@@ -790,6 +888,7 @@ export class SponsoredPassQueueService {
       duplicateCount: job.duplicateCount,
       issuedCount,
       failedIssuanceCount,
+      cancelledCount,
       emailQueuedCount,
       emailSentCount,
       emailFailedCount,
@@ -825,19 +924,33 @@ export class SponsoredPassQueueService {
     jobId: string;
     page?: number;
     limit?: number;
-    filter?: "ALL" | "ISSUED" | "FAILED" | "DUPLICATE" | "INVALID" | "EMAIL_FAILED";
+    filter?: "ALL" | "ISSUED" | "PENDING" | "FAILED" | "DUPLICATE" | "INVALID" | "EMAIL_FAILED" | "CANCELLED";
+    search?: string;
   }) {
-    const { jobId, filter = "ALL" } = params;
+    const { jobId, filter = "ALL", search } = params;
     const page = Math.max(1, params.page || 1);
     const limit = Math.min(100, Math.max(1, params.limit || 20));
     const skip = (page - 1) * limit;
 
     const where: any = { jobId };
     if (filter === "ISSUED") where.issuanceStatus = "ISSUED";
+    else if (filter === "PENDING") where.issuanceStatus = "PENDING";
+    else if (filter === "CANCELLED") where.issuanceStatus = "CANCELLED";
     else if (filter === "FAILED") where.issuanceStatus = "FAILED";
     else if (filter === "DUPLICATE") where.validationStatus = "DUPLICATE";
     else if (filter === "INVALID") where.validationStatus = "INVALID";
     else if (filter === "EMAIL_FAILED") where.emailDeliveryStatus = "FAILED";
+
+    if (search && search.trim()) {
+      const s = search.trim();
+      where.OR = [
+        { name: { contains: s, mode: "insensitive" } },
+        { email: { contains: s, mode: "insensitive" } },
+        { contactNumber: { contains: s } },
+        { orderId: { contains: s, mode: "insensitive" } },
+        { ticketNumber: { contains: s, mode: "insensitive" } },
+      ];
+    }
 
     const [total, items] = await Promise.all([
       prisma.sponsoredPassJobItem.count({ where }),
@@ -850,7 +963,13 @@ export class SponsoredPassQueueService {
     ]);
 
     return {
-      items,
+      items: items.map((i) => ({
+        ...i,
+        lastError:
+          i.issuanceError ||
+          i.lastEmailError ||
+          (Array.isArray(i.validationErrors) ? (i.validationErrors as string[]).join("; ") : null),
+      })),
       total,
       page,
       limit,
@@ -867,7 +986,7 @@ export class SponsoredPassQueueService {
         jobId,
         OR: [
           { validationStatus: { in: ["INVALID", "DUPLICATE"] } },
-          { issuanceStatus: "FAILED" },
+          { issuanceStatus: { in: ["FAILED", "CANCELLED"] } },
           { emailDeliveryStatus: "FAILED" },
         ],
       },

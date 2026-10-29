@@ -45,6 +45,7 @@ import {
   Mail,
   Clock,
   Layers,
+  Ban,
 } from "lucide-react";
 import { apiGet, apiPost } from "@/lib/api";
 import { getToken } from "@/lib/auth-store";
@@ -92,7 +93,7 @@ interface ExcelValidationResult {
 
 interface SponsoredJobSummary {
   id: string;
-  status: "PENDING" | "PROCESSING" | "COMPLETED" | "COMPLETED_WITH_FAILURES" | "FAILED" | string;
+  status: "PENDING" | "PROCESSING" | "COMPLETED" | "COMPLETED_WITH_FAILURES" | "FAILED" | "CANCELLED" | string;
   fileName: string;
   totalRows: number;
   validRows?: number;
@@ -105,6 +106,7 @@ interface SponsoredJobSummary {
   issuedCount?: number;
   passFailures?: number;
   failedIssuanceCount?: number;
+  cancelledCount?: number;
   emailsSent?: number;
   emailSentCount?: number;
   emailsAwaitingRetry?: number;
@@ -126,14 +128,15 @@ interface SponsoredJobItemRecord {
   contactNumber: string;
   cleanPhone?: string | null;
   validationStatus: "VALID" | "INVALID" | "DUPLICATE";
-  issuanceStatus: "PENDING" | "ISSUED" | "FAILED" | "DUPLICATE" | "INVALID";
+  issuanceStatus: "PENDING" | "ISSUED" | "FAILED" | "DUPLICATE" | "INVALID" | "CANCELLED" | string;
   passPurchaseId?: string | null;
   passHolderId?: string | null;
   orderId?: string | null;
   ticketNumber?: string | null;
-  emailDeliveryStatus: "NOT_APPLICABLE" | "QUEUED" | "SENDING" | "SENT" | "RETRYING" | "FAILED";
+  emailDeliveryStatus: "NOT_APPLICABLE" | "QUEUED" | "SENDING" | "SENT" | "RETRYING" | "FAILED" | "CANCELLED" | string;
   emailAttempts: number;
   lastError?: string | null;
+  issuanceError?: string | null;
 }
 
 export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProps) {
@@ -161,6 +164,8 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
   const [isStartingJob, setIsStartingJob] = useState(false);
   const [isResuming, setIsResuming] = useState(false);
   const [isRetryingEmails, setIsRetryingEmails] = useState(false);
+  const [isCancelModalOpen, setIsCancelModalOpen] = useState(false);
+  const [isCancellingJob, setIsCancellingJob] = useState(false);
 
   // Job items pagination & filter
   const [jobItemsData, setJobItemsData] = useState<{
@@ -342,6 +347,10 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
               fetchHistory();
             } else if (res.data.status === "COMPLETED_WITH_FAILURES") {
               toast.warning(`Job finished with warnings: ${issued} issued, ${failures} failed.`);
+              fetchRecentJobs();
+              fetchHistory();
+            } else if (res.data.status === "CANCELLED") {
+              toast.info(`Job was cancelled. ${issued} pass(es) preserved.`);
               fetchRecentJobs();
               fetchHistory();
             } else if (res.data.status === "FAILED") {
@@ -538,6 +547,32 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
     }
   };
 
+  // Cancel Active Job
+  const handleCancelJob = async (jobId: string) => {
+    setIsCancellingJob(true);
+    try {
+      const res = await apiPost<{ status: string; message: string; data: SponsoredJobSummary }>(
+        `/api/admin/sponsored-passes/jobs/${jobId}/cancel`
+      );
+      toast.success(res.message || "Job cancelled successfully");
+      if (res.data) {
+        setCurrentJob(res.data);
+      } else {
+        const refreshed = await apiGet<{ status: string; data: SponsoredJobSummary }>(
+          `/api/admin/sponsored-passes/jobs/${jobId}`
+        );
+        if (refreshed.data) setCurrentJob(refreshed.data);
+      }
+      fetchRecentJobs();
+      fetchJobItems(jobId, jobItemPage, jobItemSearch, jobItemStatusFilter);
+      setIsCancelModalOpen(false);
+    } catch (err: any) {
+      toast.error(err.message || "Failed to cancel job");
+    } finally {
+      setIsCancellingJob(false);
+    }
+  };
+
   // Inspect a specific job from history or cards
   const handleInspectJob = async (job: SponsoredJobSummary) => {
     setCurrentJob(job);
@@ -726,6 +761,8 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
                     ? "bg-emerald-500 text-black font-semibold hover:bg-emerald-400"
                     : currentJob.status === "COMPLETED_WITH_FAILURES"
                     ? "bg-orange-500 text-black font-semibold hover:bg-orange-400"
+                    : currentJob.status === "CANCELLED"
+                    ? "bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30"
                     : "bg-rose-500 text-white font-semibold hover:bg-rose-400"
                   : "border-white/10 text-white/70"
               }
@@ -736,6 +773,8 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
                 <CheckCircle2 className="size-3.5 mr-1.5" />
               ) : currentJob.status === "COMPLETED_WITH_FAILURES" ? (
                 <AlertTriangle className="size-3.5 mr-1.5 text-black" />
+              ) : currentJob.status === "CANCELLED" ? (
+                <Ban className="size-3.5 mr-1.5 text-rose-400" />
               ) : (
                 <XCircle className="size-3.5 mr-1.5" />
               )}
@@ -1037,15 +1076,33 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
               {/* Action Toolbar */}
               <div className="flex flex-wrap items-center gap-2">
                 {/* Resume button if failed or interrupted */}
-                {(currentJob.status === "FAILED" || (jobPassesIssued < jobValidRows && currentJob.status !== "PROCESSING")) && (
+                {(currentJob.status === "FAILED" || (jobPassesIssued < jobValidRows && currentJob.status !== "PROCESSING" && currentJob.status !== "CANCELLED")) && (
                   <Button
                     onClick={() => handleResumeJob(currentJob.id)}
-                    disabled={isResuming}
+                    disabled={isResuming || isCancellingJob}
                     size="sm"
                     className="bg-amber-500 hover:bg-amber-400 text-black font-semibold text-xs"
                   >
                     {isResuming ? <Loader2 className="size-3 mr-1.5 animate-spin" /> : <RotateCw className="size-3.5 mr-1.5" />}
                     Resume Processing
+                  </Button>
+                )}
+
+                {/* Cancel Job button for PENDING or PROCESSING jobs */}
+                {(currentJob.status === "PENDING" || currentJob.status === "PROCESSING") && (
+                  <Button
+                    onClick={() => setIsCancelModalOpen(true)}
+                    disabled={isCancellingJob || isResuming}
+                    size="sm"
+                    variant="outline"
+                    className="border-rose-500/40 text-rose-300 hover:bg-rose-500/20 hover:text-rose-200 text-xs font-semibold"
+                  >
+                    {isCancellingJob ? (
+                      <Loader2 className="size-3 mr-1.5 animate-spin" />
+                    ) : (
+                      <Ban className="size-3.5 mr-1.5 text-rose-400" />
+                    )}
+                    Cancel Job
                   </Button>
                 )}
 
@@ -1117,7 +1174,9 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
                 </div>
                 <Progress value={passProgressPct} className="h-2.5 bg-white/10" />
                 <p className="text-[11px] text-white/40">
-                  {jobPassesIssued === jobValidRows && jobValidRows > 0
+                  {currentJob.status === "CANCELLED"
+                    ? `Job was cancelled. ${jobPassesIssued} pass(es) issued, remaining recipients stopped.`
+                    : jobPassesIssued === jobValidRows && jobValidRows > 0
                     ? `All ${jobValidRows} eligible passes committed to database.${jobDuplicateRows > 0 ? ` (${jobDuplicateRows} duplicates skipped)` : ""}`
                     : "Processing bounded batches of 25 recipients inside transactional boundaries."}
                 </p>
@@ -1218,6 +1277,7 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
                     <option value="ALL">All Statuses</option>
                     <option value="ISSUED">Issued Only</option>
                     <option value="PENDING">Pending Only</option>
+                    <option value="CANCELLED">Cancelled Only</option>
                     <option value="FAILED">Failed Issuance</option>
                     <option value="DUPLICATE">Duplicates</option>
                     <option value="INVALID">Invalid Rows</option>
@@ -1299,6 +1359,8 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
                                   ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400"
                                   : item.issuanceStatus === "PENDING"
                                   ? "bg-white/[0.05] border-white/10 text-white/60"
+                                  : item.issuanceStatus === "CANCELLED"
+                                  ? "bg-rose-500/10 border-rose-500/30 text-rose-300"
                                   : item.issuanceStatus === "DUPLICATE"
                                   ? "bg-amber-500/10 border-amber-500/30 text-amber-400"
                                   : "bg-rose-500/10 border-rose-500/30 text-rose-400"
@@ -1317,6 +1379,8 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
                                   ? "bg-amber-500/10 border-amber-500/30 text-amber-400"
                                   : item.emailDeliveryStatus === "FAILED"
                                   ? "bg-rose-500/10 border-rose-500/30 text-rose-400"
+                                  : item.emailDeliveryStatus === "CANCELLED"
+                                  ? "bg-rose-500/10 border-rose-500/30 text-rose-300"
                                   : item.emailDeliveryStatus === "QUEUED" || item.emailDeliveryStatus === "SENDING"
                                   ? "bg-cyan-500/10 border-cyan-500/30 text-cyan-400"
                                   : "bg-white/[0.05] border-white/10 text-white/40"
@@ -1325,8 +1389,8 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
                               {item.emailDeliveryStatus}
                             </Badge>
                           </TableCell>
-                          <TableCell className="max-w-[200px] truncate text-[11px] text-white/60">
-                            {item.lastError || "—"}
+                          <TableCell className="max-w-[200px] truncate text-[11px] text-white/60" title={item.lastError || (item as any).issuanceError || (item as any).lastEmailError || undefined}>
+                            {item.lastError || (item as any).issuanceError || (item as any).lastEmailError || "—"}
                           </TableCell>
                           <TableCell className="text-right pr-3">
                             {item.passHolderId ? (
@@ -1773,6 +1837,89 @@ export function AdminSponsoredPassesTab({ isAdmin }: AdminSponsoredPassesTabProp
                 </>
               ) : (
                 `Start Bulk Issuance (${validationResult?.validCount} Passes)`
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Cancel Job Confirmation Modal */}
+      <Dialog open={isCancelModalOpen} onOpenChange={setIsCancelModalOpen}>
+        <DialogContent className="sm:max-w-md bg-neutral-900 border-rose-500/20 text-white">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-bold text-white flex items-center gap-2">
+              <Ban className="size-5 text-rose-400" />
+              Cancel Bulk Pass Job
+            </DialogTitle>
+            <DialogDescription className="text-xs text-white/60">
+              Are you sure you want to cancel this bulk pass processing job?
+            </DialogDescription>
+          </DialogHeader>
+
+          {currentJob && (
+            <div className="space-y-3 py-2 text-xs text-white/80">
+              <div className="p-3 rounded-lg bg-white/[0.03] border border-white/10 space-y-1.5 font-mono text-[11px]">
+                <div className="flex justify-between">
+                  <span className="text-white/50 font-sans">Filename:</span>
+                  <span className="font-semibold text-white font-sans truncate max-w-[240px]">
+                    {currentJob.fileName}
+                  </span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-white/50 font-sans">Job ID:</span>
+                  <span className="text-amber-300">{currentJob.id}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-white/50 font-sans">Total Recipients:</span>
+                  <span className="text-white">{currentJob.totalRows}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-white/50 font-sans">Passes Issued So Far:</span>
+                  <span className="font-bold text-emerald-400">{jobPassesIssued}</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-white/50 font-sans">Unprocessed Remaining:</span>
+                  <span className="font-bold text-rose-400">
+                    {Math.max(0, jobValidRows - jobPassesIssued)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="p-3 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-300 space-y-1.5">
+                <div className="flex items-center gap-2 font-semibold">
+                  <AlertTriangle className="size-4 shrink-0 text-rose-400" />
+                  Warning: Cancellation Prevents Further Processing
+                </div>
+                <p className="text-[11px] leading-relaxed text-rose-200/80">
+                  Cancelling will immediately and permanently stop pass generation and email dispatch for all {Math.max(0, jobValidRows - jobPassesIssued)} remaining unprocessed recipients. Any passes already issued will remain completely valid and active.
+                </p>
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setIsCancelModalOpen(false)}
+              className="border-white/10 text-white/70 hover:text-white text-xs"
+              disabled={isCancellingJob}
+            >
+              Keep Job Running
+            </Button>
+            <Button
+              type="button"
+              onClick={() => currentJob && handleCancelJob(currentJob.id)}
+              disabled={isCancellingJob}
+              className="bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs"
+            >
+              {isCancellingJob ? (
+                <>
+                  <Loader2 className="size-3.5 mr-1.5 animate-spin" />
+                  Cancelling Job...
+                </>
+              ) : (
+                "Yes, Cancel Job"
               )}
             </Button>
           </DialogFooter>

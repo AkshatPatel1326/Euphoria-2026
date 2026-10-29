@@ -1404,6 +1404,11 @@ export const startSponsoredPassJobHandler = async (
     if (!req.user) throw new HttpError("Authentication required.", 401);
 
     const id = String(req.params.id);
+    const existing = await prisma.sponsoredPassJob.findUnique({ where: { id } });
+    if (!existing) throw new HttpError(`Job not found: ${id}`, 404);
+    if (existing.status === "CANCELLED") {
+      throw new HttpError("Cannot start a cancelled bulk job.", 400);
+    }
 
     // 1. Process pass creation in bounded batches (up to 20 batches / 500 rows committed in ~1.5s)
     await SponsoredPassQueueService.processJobBatches(id, {
@@ -1477,12 +1482,14 @@ export const getSponsoredPassJobItemsHandler = async (
     const page = parseInt(req.query.page as string, 10) || 1;
     const limit = parseInt(req.query.limit as string, 10) || 20;
     const filter = (req.query.status as any) || "ALL";
+    const search = req.query.search ? String(req.query.search).trim() : undefined;
 
     const result = await SponsoredPassQueueService.getJobItems({
       jobId: id,
       page,
       limit,
       filter,
+      search,
     });
 
     res.status(200).json({
@@ -1507,6 +1514,15 @@ export const resumeSponsoredPassJobHandler = async (
     if (!req.user) throw new HttpError("Authentication required.", 401);
 
     const id = String(req.params.id);
+    const existing = await prisma.sponsoredPassJob.findUnique({ where: { id } });
+    if (!existing) throw new HttpError(`Job not found: ${id}`, 404);
+    if (existing.status === "CANCELLED") {
+      throw new HttpError("Cannot resume a cancelled bulk job.", 400);
+    }
+    if (existing.status === "COMPLETED" || existing.status === "COMPLETED_WITH_FAILURES") {
+      throw new HttpError("Cannot resume an already completed bulk job.", 400);
+    }
+
     SponsoredPassQueueService.processJobBatches(id).catch((err) => {
       console.error(`[SPONSORED PASS QUEUE: RESUME ERROR] Job ${id}:`, err);
     });
@@ -1514,6 +1530,34 @@ export const resumeSponsoredPassJobHandler = async (
     res.status(200).json({
       status: "success",
       message: "Job resumed in background.",
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * POST /api/admin/sponsored-passes/jobs/:id/cancel
+ * Safely cancels an active or pending bulk job. Unprocessed items marked CANCELLED.
+ */
+export const cancelSponsoredPassJobHandler = async (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    if (!req.user) throw new HttpError("Authentication required.", 401);
+
+    const id = String(req.params.id);
+    const summary = await SponsoredPassQueueService.cancelJob(id, {
+      id: req.user.id,
+      email: req.user.email,
+    });
+
+    res.status(200).json({
+      status: "success",
+      message: "Job cancelled successfully. Unprocessed recipients marked as CANCELLED.",
+      data: summary,
     });
   } catch (error) {
     next(error);
