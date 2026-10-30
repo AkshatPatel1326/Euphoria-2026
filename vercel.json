@@ -16,12 +16,12 @@
       "framework": "express",
       "entrypoint": "src/app.ts",
       "installCommand": "npm install",
-      "buildCommand": "npx prisma generate && tsc"
-    }
-  },
-  "functions": {
-    "backend/src/app.ts": {
-      "maxDuration": 60
+      "buildCommand": "npx prisma generate && tsc",
+      "functions": {
+        "src/app.ts": {
+          "maxDuration": 60
+        }
+      }
     }
   },
   "crons": [
