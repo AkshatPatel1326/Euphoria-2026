@@ -55,7 +55,7 @@ export interface JobSummary {
   updatedAt: string;
 }
 
-const DEFAULT_BATCH_SIZE = 25;
+const DEFAULT_BATCH_SIZE = 20;
 const MAX_EMAIL_RETRIES = 3;
 const EMAIL_DISPATCH_DELAY_MS = process.env.TEST_EMAIL_SUPPRESSION === "true" ? 10 : 250; // Rate limit protection
 
@@ -93,10 +93,33 @@ export class SponsoredPassQueueService {
     });
 
     if (activeJob) {
-      throw new HttpError(
-        `Another bulk job is currently in progress (${activeJob.fileName} [Job ID: ${activeJob.id}, Status: ${activeJob.status}]). Please wait for it to complete or resume it before uploading a new file.`,
-        409
-      );
+      // Check if this active job is stale (no updates or activity for > 15 minutes)
+      const STALE_JOB_TIMEOUT_MS = 15 * 60 * 1000;
+      const isStale = Date.now() - new Date(activeJob.updatedAt).getTime() > STALE_JOB_TIMEOUT_MS;
+      if (isStale) {
+        // Automatically mark stale abandoned job as CANCELLED to unblock the system
+        await prisma.sponsoredPassJob.update({
+          where: { id: activeJob.id },
+          data: {
+            status: "CANCELLED",
+            errorMessage: `Job timed out or was abandoned without activity since ${activeJob.updatedAt.toISOString()}. Automatically cancelled to unblock new uploads.`,
+            completedAt: new Date(),
+          },
+        });
+        await prisma.sponsoredPassJobItem.updateMany({
+          where: { jobId: activeJob.id, issuanceStatus: "PENDING" },
+          data: {
+            issuanceStatus: "CANCELLED",
+            emailDeliveryStatus: "CANCELLED",
+            issuanceError: "Abandoned job automatically cancelled to unblock queue.",
+          },
+        });
+      } else {
+        throw new HttpError(
+          `Another bulk job is currently in progress (${activeJob.fileName} [Job ID: ${activeJob.id}, Status: ${activeJob.status}]). Please wait for it to complete or cancel it before uploading a new file.`,
+          409
+        );
+      }
     }
 
     // Check for an identical file checksum in past active or completed jobs to prevent redundant uploads
@@ -255,200 +278,324 @@ export class SponsoredPassQueueService {
     let batchesProcessed = 0;
     const maxBatches = options?.maxBatches || 999999;
 
-    while (batchesProcessed < maxBatches) {
-      // Concurrency check: Abort immediately if the job has been cancelled or completed
-      const checkJob = await prisma.sponsoredPassJob.findUnique({
-        where: { id: jobId },
-        select: { status: true },
-      });
-      if (checkJob?.status === "CANCELLED" || checkJob?.status === "COMPLETED" || checkJob?.status === "COMPLETED_WITH_FAILURES") {
-        break;
-      }
+    try {
+      while (batchesProcessed < maxBatches) {
+        // Concurrency check: Abort immediately if the job has been cancelled or completed
+        const checkJob = await prisma.sponsoredPassJob.findUnique({
+          where: { id: jobId },
+          select: { status: true },
+        });
+        if (checkJob?.status === "CANCELLED" || checkJob?.status === "COMPLETED" || checkJob?.status === "COMPLETED_WITH_FAILURES") {
+          break;
+        }
 
-      // Find next batch of pending valid items
-      const pendingItems = await prisma.sponsoredPassJobItem.findMany({
+        // Process this batch in a single atomic transaction with row locking
+        let batchResult: { processedCount: number; batchIssuedCount: number; batchDuplicateCount: number; pendingRemaining: number } = {
+          processedCount: 0,
+          batchIssuedCount: 0,
+          batchDuplicateCount: 0,
+          pendingRemaining: 0,
+        };
+        try {
+          batchResult = await prisma.$transaction(
+            async (tx) => {
+              // 1. Select candidate IDs with FOR UPDATE SKIP LOCKED to prevent concurrent worker collisions
+              const lockedRows: Array<{ id: string }> = await tx.$queryRaw`
+                SELECT id FROM "SponsoredPassJobItem"
+                WHERE "jobId" = ${jobId}
+                  AND "issuanceStatus" = 'PENDING'
+                  AND "validationStatus" = 'VALID'
+                ORDER BY "rowNumber" ASC
+                LIMIT ${batchSize}
+                FOR UPDATE SKIP LOCKED
+              `;
+
+              if (!lockedRows || lockedRows.length === 0) {
+                return { processedCount: 0, batchIssuedCount: 0, batchDuplicateCount: 0, pendingRemaining: 0 };
+              }
+
+              const lockedIds = lockedRows.map((r) => r.id);
+              const pendingItems = await tx.sponsoredPassJobItem.findMany({
+                where: { id: { in: lockedIds } },
+                orderBy: { rowNumber: "asc" },
+              });
+
+              // 2. Pre-fetch all confirmed holders matching any email or phone in this batch in ONE single query
+              const batchEmails = pendingItems.map((i) => i.email.toLowerCase().trim()).filter(Boolean);
+              const batchPhones = pendingItems.map((i) => i.cleanPhone).filter((p): p is string => Boolean(p));
+
+              const existingHolders = await tx.passHolder.findMany({
+                where: {
+                  isActive: true,
+                  passPurchase: {
+                    status: RegistrationStatus.CONFIRMED,
+                  },
+                  OR: [
+                    { email: { in: batchEmails, mode: "insensitive" } },
+                    ...(batchPhones.length > 0 ? [{ phone: { in: batchPhones } }] : []),
+                  ],
+                },
+                include: {
+                  passPurchase: {
+                    select: { passNumber: true, orderSource: true },
+                  },
+                },
+              });
+
+              const existingByEmail = new Map<string, (typeof existingHolders)[0]>();
+              const existingByPhone = new Map<string, (typeof existingHolders)[0]>();
+              for (const h of existingHolders) {
+                if (h.email) existingByEmail.set(h.email.toLowerCase().trim(), h);
+                if (h.phone) existingByPhone.set(h.phone.trim(), h);
+              }
+
+              const batchIssuedEmails = new Set<string>();
+              const batchIssuedPhones = new Set<string>();
+              const usedOrderIds = new Set<string>();
+              const usedTicketNumbers = new Set<string>();
+              const usedQrTokens = new Set<string>();
+
+              let batchIssuedCount = 0;
+              let batchDuplicateCount = 0;
+
+              const validBatchItems: typeof pendingItems = [];
+
+              for (const item of pendingItems) {
+                const rawEmail = item.email.toLowerCase().trim();
+                const phoneDigits = item.cleanPhone;
+
+                // Check against database holders
+                let existing = existingByEmail.get(rawEmail);
+                if (!existing && phoneDigits) {
+                  existing = existingByPhone.get(phoneDigits);
+                }
+
+                // Check against duplicates within the same batch
+                if (!existing && (batchIssuedEmails.has(rawEmail) || (phoneDigits && batchIssuedPhones.has(phoneDigits)))) {
+                  await tx.sponsoredPassJobItem.update({
+                    where: { id: item.id },
+                    data: {
+                      issuanceStatus: "SKIPPED",
+                      validationStatus: "DUPLICATE",
+                      issuanceError: "Duplicate recipient within the same batch or file.",
+                    },
+                  });
+                  batchDuplicateCount++;
+                  continue;
+                }
+
+                if (existing) {
+                  await tx.sponsoredPassJobItem.update({
+                    where: { id: item.id },
+                    data: {
+                      issuanceStatus: "SKIPPED",
+                      validationStatus: "DUPLICATE",
+                      orderId: existing.passPurchase.passNumber,
+                      ticketNumber: existing.ticketNumber,
+                      issuanceError: `Pass already exists in database (Order: ${existing.passPurchase.passNumber}, Source: ${existing.passPurchase.orderSource})`,
+                    },
+                  });
+                  batchDuplicateCount++;
+                  continue;
+                }
+
+                batchIssuedEmails.add(rawEmail);
+                if (phoneDigits) batchIssuedPhones.add(phoneDigits);
+                validBatchItems.push(item);
+              }
+
+              // Bulk create purchases & holders for valid items in this batch
+              if (validBatchItems.length > 0) {
+                const purchasesData = validBatchItems.map((item) => {
+                  let orderId = generateSponsoredOrderId();
+                  while (usedOrderIds.has(orderId)) {
+                    orderId = generateSponsoredOrderId();
+                  }
+                  usedOrderIds.add(orderId);
+
+                  return {
+                    passNumber: orderId,
+                    passId: festivalPass.id,
+                    userId: null,
+                    fullName: item.name,
+                    email: item.email.toLowerCase().trim(),
+                    phone: item.cleanPhone || item.contactNumber,
+                    participantCategory: ParticipantCategory.OTHER_COLLEGE,
+                    collegeName: "Sponsored / Barter Partner",
+                    quantity: 1,
+                    unitPrice: new Prisma.Decimal(0),
+                    subtotal: new Prisma.Decimal(0),
+                    discountAmount: new Prisma.Decimal(0),
+                    finalAmount: new Prisma.Decimal(0),
+                    currency: "INR",
+                    pricingPhaseId: null,
+                    pricingPhaseName: "Sponsored Barter",
+                    status: RegistrationStatus.CONFIRMED,
+                    orderSource: "SPONSORED_BARTER",
+                    isEmailVerified: true,
+                    emailVerifiedAt: new Date(),
+                    confirmationEmailSent: false,
+                    confirmationEmailSentAt: null,
+                  };
+                });
+
+                const createdPurchases: any[] = await (tx.passPurchase as any).createManyAndReturn({
+                  data: purchasesData,
+                  select: { id: true, passNumber: true, email: true },
+                });
+                const purchaseByPassNumber = new Map(createdPurchases.map((p) => [p.passNumber, p]));
+
+                const holdersData = validBatchItems.map((item, idx) => {
+                  const p = purchaseByPassNumber.get(purchasesData[idx].passNumber)!;
+
+                  let ticketNumber = generateTicketNumber();
+                  while (usedTicketNumbers.has(ticketNumber)) {
+                    ticketNumber = generateTicketNumber();
+                  }
+                  usedTicketNumbers.add(ticketNumber);
+
+                  let qrToken = generateQrToken();
+                  while (usedQrTokens.has(qrToken)) {
+                    qrToken = generateQrToken();
+                  }
+                  usedQrTokens.add(qrToken);
+
+                  return {
+                    passPurchaseId: p.id,
+                    holderIndex: 1,
+                    fullName: item.name,
+                    email: item.email.toLowerCase().trim(),
+                    phone: item.cleanPhone || item.contactNumber,
+                    ticketNumber,
+                    qrToken,
+                    qrGeneratedAt: new Date(),
+                    isActive: true,
+                  };
+                });
+
+                const createdHolders: any[] = await (tx.passHolder as any).createManyAndReturn({
+                  data: holdersData,
+                  select: { id: true, passPurchaseId: true, ticketNumber: true },
+                });
+                const holderByPurchaseId = new Map(createdHolders.map((h) => [h.passPurchaseId, h]));
+
+                // Update job items with their generated pass & ticket records
+                for (let i = 0; i < validBatchItems.length; i++) {
+                  const item = validBatchItems[i];
+                  const p = purchaseByPassNumber.get(purchasesData[i].passNumber)!;
+                  const h = holderByPurchaseId.get(p.id)!;
+
+                  await tx.sponsoredPassJobItem.update({
+                    where: { id: item.id },
+                    data: {
+                      issuanceStatus: "ISSUED",
+                      orderId: p.passNumber,
+                      ticketNumber: h.ticketNumber,
+                      passPurchaseId: p.id,
+                      passHolderId: h.id,
+                      emailDeliveryStatus: "QUEUED",
+                    },
+                  });
+                  batchIssuedCount++;
+                }
+              }
+
+              const remainingCount = await tx.sponsoredPassJobItem.count({
+                where: {
+                  jobId,
+                  issuanceStatus: "PENDING",
+                  validationStatus: "VALID",
+                },
+              });
+
+              return {
+                processedCount: pendingItems.length,
+                batchIssuedCount,
+                batchDuplicateCount,
+                pendingRemaining: remainingCount,
+              };
+            },
+            {
+              timeout: 15000,
+            }
+          );
+        } catch (batchErr: any) {
+          console.error(`[SPONSORED PASS QUEUE: BATCH ERROR] Job ${jobId}:`, batchErr);
+          await prisma.sponsoredPassJob.update({
+            where: { id: jobId },
+            data: {
+              errorMessage: `Batch failed: ${batchErr?.message || String(batchErr)}`,
+            },
+          }).catch(() => null);
+          break;
+        }
+
+        if (batchResult.processedCount === 0) {
+          break;
+        }
+
+        batchesProcessed++;
+
+        // Increment aggregate metrics directly without slow table count scans
+        await prisma.sponsoredPassJob.update({
+          where: { id: jobId },
+          data: {
+            issuedCount: { increment: batchResult.batchIssuedCount },
+            duplicateCount: { increment: batchResult.batchDuplicateCount },
+            processedRows: { increment: batchResult.processedCount },
+            errorMessage: null,
+          },
+        });
+
+        if (batchResult.pendingRemaining === 0) {
+          break;
+        }
+      }
+    } catch (err: any) {
+      console.error(`[SPONSORED PASS QUEUE: EXECUTION ERROR] Job ${jobId}:`, err);
+      await prisma.sponsoredPassJob.update({
+        where: { id: jobId },
+        data: {
+          errorMessage: `Processing error: ${err?.message || String(err)}`,
+        },
+      }).catch(() => null);
+      throw err;
+    }
+
+    // Check if any pending items or emails remain
+    const [remainingPending, pendingEmails, currentJobState] = await Promise.all([
+      prisma.sponsoredPassJobItem.count({
         where: {
           jobId,
           issuanceStatus: "PENDING",
           validationStatus: "VALID",
         },
-        orderBy: { rowNumber: "asc" },
-        take: batchSize,
-      });
-
-      if (pendingItems.length === 0) {
-        // No more pending items to issue!
-        break;
-      }
-
-      // Process this batch in a single atomic transaction
-      await prisma.$transaction(
-        async (tx) => {
-          for (const item of pendingItems) {
-            const rawEmail = item.email.toLowerCase().trim();
-            const phoneDigits = item.cleanPhone;
-
-            // 1. Strict duplicate check inside transaction to prevent race conditions
-            const existing = await tx.passHolder.findFirst({
-              where: {
-                isActive: true,
-                passPurchase: {
-                  status: RegistrationStatus.CONFIRMED,
-                },
-                OR: [
-                  { email: { equals: rawEmail, mode: "insensitive" } },
-                  ...(phoneDigits ? [{ phone: phoneDigits }] : []),
-                ],
-              },
-              include: {
-                passPurchase: {
-                  select: { passNumber: true, orderSource: true },
-                },
-              },
-            });
-
-            if (existing) {
-              // Mark as DUPLICATE and skip
-              await tx.sponsoredPassJobItem.update({
-                where: { id: item.id },
-                data: {
-                  issuanceStatus: "SKIPPED",
-                  validationStatus: "DUPLICATE",
-                  orderId: existing.passPurchase.passNumber,
-                  ticketNumber: existing.ticketNumber,
-                  issuanceError: `Pass already exists in database (Order: ${existing.passPurchase.passNumber}, Source: ${existing.passPurchase.orderSource})`,
-                },
-              });
-              continue;
-            }
-
-            // 2. Generate unique BTR Order ID, Ticket Number, QR token
-            let orderId = generateSponsoredOrderId();
-            let attempts = 0;
-            while (await tx.passPurchase.findUnique({ where: { passNumber: orderId } })) {
-              orderId = generateSponsoredOrderId();
-              attempts++;
-              if (attempts > 20) throw new Error("Failed to generate unique Sponsored Order ID.");
-            }
-
-            let ticketNumber = generateTicketNumber();
-            attempts = 0;
-            while (await tx.passHolder.findUnique({ where: { ticketNumber } })) {
-              ticketNumber = generateTicketNumber();
-              attempts++;
-              if (attempts > 20) throw new Error("Failed to generate unique Ticket Number.");
-            }
-
-            let qrToken = generateQrToken();
-            attempts = 0;
-            while (await tx.passHolder.findUnique({ where: { qrToken } })) {
-              qrToken = generateQrToken();
-              attempts++;
-              if (attempts > 20) throw new Error("Failed to generate unique QR Token.");
-            }
-
-            // 3. Create PassPurchase (orderSource: SPONSORED_BARTER, status: CONFIRMED)
-            const purchase = await tx.passPurchase.create({
-              data: {
-                passNumber: orderId,
-                passId: festivalPass.id,
-                userId: null,
-                fullName: item.name,
-                email: rawEmail,
-                phone: item.cleanPhone || item.contactNumber,
-                participantCategory: ParticipantCategory.OTHER_COLLEGE,
-                collegeName: "Sponsored / Barter Partner",
-                quantity: 1,
-                unitPrice: new Prisma.Decimal(0),
-                subtotal: new Prisma.Decimal(0),
-                discountAmount: new Prisma.Decimal(0),
-                finalAmount: new Prisma.Decimal(0),
-                currency: "INR",
-                pricingPhaseId: null,
-                pricingPhaseName: "Sponsored Barter",
-                status: RegistrationStatus.CONFIRMED,
-                orderSource: "SPONSORED_BARTER",
-                isEmailVerified: true,
-                emailVerifiedAt: new Date(),
-                confirmationEmailSent: false,
-                confirmationEmailSentAt: null,
-              },
-            });
-
-            // 4. Create PassHolder
-            const holder = await tx.passHolder.create({
-              data: {
-                passPurchaseId: purchase.id,
-                holderIndex: 1,
-                fullName: item.name,
-                email: rawEmail,
-                phone: item.cleanPhone || item.contactNumber,
-                ticketNumber,
-                qrToken,
-                qrGeneratedAt: new Date(),
-                isActive: true,
-              },
-            });
-
-            // 5. Update Job Item to ISSUED and QUEUE email delivery
-            await tx.sponsoredPassJobItem.update({
-              where: { id: item.id },
-              data: {
-                issuanceStatus: "ISSUED",
-                orderId,
-                ticketNumber,
-                passPurchaseId: purchase.id,
-                passHolderId: holder.id,
-                emailDeliveryStatus: "QUEUED",
-              },
-            });
-          }
+      }),
+      prisma.sponsoredPassJobItem.count({
+        where: {
+          jobId,
+          issuanceStatus: "ISSUED",
+          emailDeliveryStatus: { in: ["QUEUED", "RETRYING", "SENDING"] },
         },
-        {
-          timeout: 30000, // 30s per batch transaction is plenty for 25 items
-        }
-      );
-
-      batchesProcessed++;
-
-      // Update aggregate metrics on job record
-      const [issuedCount, dupCount] = await Promise.all([
-        prisma.sponsoredPassJobItem.count({ where: { jobId, issuanceStatus: "ISSUED" } }),
-        prisma.sponsoredPassJobItem.count({ where: { jobId, validationStatus: "DUPLICATE" } }),
-      ]);
-
-      await prisma.sponsoredPassJob.update({
+      }),
+      prisma.sponsoredPassJob.findUnique({
         where: { id: jobId },
-        data: {
-          issuedCount,
-          duplicateCount: dupCount,
-          processedRows: { increment: pendingItems.length },
-        },
-      });
-    }
-
-    // Check if any pending items remain
-    const remainingPending = await prisma.sponsoredPassJobItem.count({
-      where: {
-        jobId,
-        issuanceStatus: "PENDING",
-        validationStatus: "VALID",
-      },
-    });
-
-    const currentJobState = await prisma.sponsoredPassJob.findUnique({
-      where: { id: jobId },
-      select: { status: true },
-    });
+        select: { status: true, emailFailedCount: true },
+      }),
+    ]);
 
     // Never overwrite status if job was cancelled
     if (currentJobState?.status !== "CANCELLED") {
-      const finalStatus = remainingPending === 0 ? "COMPLETED" : "PROCESSING";
+      const isAllDone = remainingPending === 0 && pendingEmails === 0;
+      const finalStatus = isAllDone
+        ? ((currentJobState?.emailFailedCount || 0) > 0 ? "COMPLETED_WITH_FAILURES" : "COMPLETED")
+        : "PROCESSING";
+
       await prisma.sponsoredPassJob.update({
         where: { id: jobId },
         data: {
           status: finalStatus,
-          completedAt: finalStatus === "COMPLETED" ? new Date() : null,
+          completedAt: isAllDone ? new Date() : null,
         },
       });
 
@@ -816,9 +963,13 @@ export class SponsoredPassQueueService {
    * Chained sequentially to prevent concurrent issuance race conditions.
    */
   public static async resumeInterruptedJobs(): Promise<string[]> {
+    const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const staleThreshold = new Date(Date.now() - 15 * 60 * 1000);
     const interruptedJobs = await prisma.sponsoredPassJob.findMany({
       where: {
         status: { in: ["PENDING", "PROCESSING"] },
+        createdAt: { gte: oneDayAgo },
+        updatedAt: { gte: staleThreshold },
       },
       select: { id: true, fileName: true },
       orderBy: { createdAt: "asc" },

@@ -19,6 +19,11 @@
       "buildCommand": "npx prisma generate && tsc"
     }
   },
+  "functions": {
+    "backend/src/app.ts": {
+      "maxDuration": 60
+    }
+  },
   "crons": [
     {
       "path": "/api/cron/process-email-queue",

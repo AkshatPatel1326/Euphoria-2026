@@ -1410,14 +1410,18 @@ export const startSponsoredPassJobHandler = async (
       throw new HttpError("Cannot start a cancelled bulk job.", 400);
     }
 
-    // 1. Process pass creation in bounded batches (up to 20 batches / 500 rows committed in ~1.5s)
+    // 1. Process pass creation in bounded batches (up to 20 batches / 300 rows committed in ~1s)
     await SponsoredPassQueueService.processJobBatches(id, {
       maxBatches: 20,
       processEmailsImmediately: false,
     });
 
-    // 2. Pump initial batch of emails directly within this invocation
-    await SponsoredPassQueueService.processNextQueuedEmailsBatch(10, id).catch(() => null);
+    // 2. Decouple email dispatch: trigger in background without delaying HTTP response or risking timeout
+    setImmediate(() => {
+      SponsoredPassQueueService.processNextQueuedEmailsBatch(10, id).catch((err) => {
+        console.error(`[SPONSORED PASS QUEUE: BACKGROUND EMAIL START ERROR] Job ${id}:`, err);
+      });
+    });
 
     const summary = await SponsoredPassQueueService.getJobSummary(id);
     res.status(200).json({
@@ -1433,7 +1437,7 @@ export const startSponsoredPassJobHandler = async (
 /**
  * GET /api/admin/sponsored-passes/jobs/:id
  * Retrieves current job summary and metrics.
- * While admin keeps the portal open, active polling pumps a micro-batch of emails.
+ * While admin keeps the portal open, active polling pumps pass batches and micro-batches of emails.
  */
 export const getSponsoredPassJobHandler = async (
   req: AuthenticatedRequest,
@@ -1445,14 +1449,29 @@ export const getSponsoredPassJobHandler = async (
 
     const id = String(req.params.id);
 
-    // Pump a micro-batch of queued emails (up to 5) during active poll
-    // If browser closes, Vercel Cron scheduled worker (/api/cron/process-email-queue) continues
+    // Active polling pumper:
+    // If browser is active, help advance pass generation and email dispatch.
+    // If browser closes, Vercel Cron scheduled worker (/api/cron/process-email-queue) continues.
     const currentJob = await prisma.sponsoredPassJob.findUnique({
       where: { id },
       select: { status: true, emailQueuedCount: true },
     });
 
-    if (currentJob && (currentJob.status === "PROCESSING" || currentJob.emailQueuedCount > 0)) {
+    if (currentJob && currentJob.status === "PROCESSING") {
+      // 1. If any pending passes remain, advance 1 batch of pass issuance
+      const pendingPasses = await prisma.sponsoredPassJobItem.count({
+        where: { jobId: id, issuanceStatus: "PENDING", validationStatus: "VALID" },
+      });
+      if (pendingPasses > 0) {
+        await SponsoredPassQueueService.processJobBatches(id, {
+          maxBatches: 1,
+          processEmailsImmediately: false,
+        }).catch(() => null);
+      }
+
+      // 2. Pump a micro-batch of queued emails (up to 5) during active poll
+      await SponsoredPassQueueService.processNextQueuedEmailsBatch(5, id).catch(() => null);
+    } else if (currentJob && currentJob.emailQueuedCount > 0) {
       await SponsoredPassQueueService.processNextQueuedEmailsBatch(5, id).catch(() => null);
     }
 

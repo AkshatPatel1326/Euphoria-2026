@@ -1,4 +1,5 @@
 import type { Request, Response } from "express";
+import { prisma } from "../../lib/prisma";
 import { SponsoredPassQueueService } from "../passes/sponsored-pass-queue.service";
 import jwt from "jsonwebtoken";
 import { getJwtSecret } from "../../lib/jwtConfig";
@@ -55,12 +56,39 @@ export class CronController {
     const batchLimit = Math.max(1, Math.min(50, parseInt(req.query.limit as string, 10) || 15));
 
     try {
+      // 1. Advance pass issuance for active jobs (created within last 24h, not stale/cancelled)
+      // This ensures that even if the admin closes the browser, pass generation finishes automatically
+      const oneDayAgo = new Date(Date.now() - 24 * 60 * 60 * 1000);
+      const staleThreshold = new Date(Date.now() - 15 * 60 * 1000);
+      const activeJobs = await prisma.sponsoredPassJob.findMany({
+        where: {
+          status: { in: ["PENDING", "PROCESSING"] },
+          createdAt: { gte: oneDayAgo },
+          updatedAt: { gte: staleThreshold },
+        },
+        select: { id: true, fileName: true },
+        take: 3,
+      });
+
+      for (const job of activeJobs) {
+        await SponsoredPassQueueService.processJobBatches(job.id, {
+          maxBatches: 2,
+          processEmailsImmediately: false,
+        }).catch((err) => {
+          console.error(`[CRON: PASS ISSUANCE PUMP ERROR] Job ${job.id}:`, err);
+        });
+      }
+
+      // 2. Process next batch of queued emails
       const result = await SponsoredPassQueueService.processNextQueuedEmailsBatch(batchLimit);
 
       res.status(200).json({
         status: "success",
         timestamp: new Date().toISOString(),
-        data: result,
+        data: {
+          activeJobsPumped: activeJobs.length,
+          ...result,
+        },
       });
     } catch (err: any) {
       console.error("[CRON: PROCESS EMAIL QUEUE ERROR]", err);
